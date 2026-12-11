@@ -2,6 +2,8 @@
 
 TypoType is an unofficial fork of [Monkeytype](https://github.com/monkeytypegame/monkeytype), the typing test by Miodec and its contributors. It is not affiliated with or endorsed by Monkeytype. All credit for the original site goes to them; this fork adds features on top and is GPL-3.0 like the original.
 
+[![TypoType intro video](docs/media/typotype-intro-poster.png)](docs/media/typotype-intro.mp4)
+
 Play it at **https://atuuuuuuu.github.io**. It runs entirely in the browser on GitHub Pages: no account, no server, everything is saved in your browser.
 
 ## What this fork adds
