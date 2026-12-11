@@ -13,6 +13,11 @@ import { setConfig } from "../../../../config/setters";
 import { getConfig } from "../../../../config/store";
 import { useSavedIndicator } from "../../../../hooks/useSavedIndicator";
 import { showNoticeNotification } from "../../../../states/notifications";
+import {
+  cssGradient,
+  GRADIENTS,
+  gradientDataUrl,
+} from "../../../../theme/gradients";
 import FileStorage from "../../../../utils/file-storage";
 import { getOptions } from "../../../../utils/zod";
 import { Button } from "../../../common/Button";
@@ -123,6 +128,25 @@ export function CustomBackground(): JSXElement {
                   <Fa icon="fa-file-import" fixedWidth />
                   use local image
                 </label>
+                <div class="grid grid-cols-3 gap-2">
+                  <For each={GRADIENTS}>
+                    {(g) => (
+                      <button
+                        type="button"
+                        class="text-white h-10 rounded text-sm"
+                        style={{ background: cssGradient(g) }}
+                        onClick={() => {
+                          void FileStorage.storeFile(
+                            "LocalBackgroundFile",
+                            gradientDataUrl(g),
+                          );
+                        }}
+                      >
+                        {g.name}
+                      </button>
+                    )}
+                  </For>
+                </div>
                 <Separator text="or" />
               </>
             </Show>

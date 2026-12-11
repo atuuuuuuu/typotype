@@ -9,6 +9,7 @@ import { createEffectOn } from "../../../hooks/effects";
 import { useRefWithUtils } from "../../../hooks/useRefWithUtils";
 import { showModal } from "../../../states/modals";
 import { isFocusMode } from "../../../states/test";
+import * as DailyChallenge from "../../../test/engine/daily-challenge";
 import * as MissedMode from "../../../test/engine/missed-mode";
 import { isTestRestarting, isTestFinished } from "../../../test/engine/state";
 import { restartTest } from "../../../test/test-logic";
@@ -155,6 +156,16 @@ function Mode(): JSXElement {
         onClick={() => {
           if (!MissedMode.start()) return;
           void restartTest();
+        }}
+      />
+      <TCButton
+        fa={{ icon: "fa-calendar-day" }}
+        text="daily"
+        active={MissedMode.kind() === "daily"}
+        onClick={() => {
+          void DailyChallenge.start().then((ok) => {
+            if (ok) void restartTest();
+          });
         }}
       />
       {modeButton("custom")}
@@ -377,28 +388,38 @@ function Mode2Custom(props: ComponentProps<"div">): JSXElement {
   return (
     <div {...props}>
       <Show
-        when={MissedMode.isActive()}
+        when={MissedMode.kind() !== "daily"}
         fallback={
           <TCButton
-            text="change"
-            onClick={() => {
-              showModal("CustomText");
-            }}
+            text={`best today ${Math.round(DailyChallenge.results()[DailyChallenge.todayKey()]?.wpm ?? 0)} wpm · streak ${DailyChallenge.streak(DailyChallenge.results())}`}
+            onClick={() => undefined}
           />
         }
       >
-        <For each={MissedMode.LENGTHS}>
-          {(count) => (
+        <Show
+          when={MissedMode.isActive()}
+          fallback={
             <TCButton
-              text={`${count}`}
-              active={MissedMode.length() === count}
+              text="change"
               onClick={() => {
-                MissedMode.setLength(count);
-                void restartTest();
+                showModal("CustomText");
               }}
             />
-          )}
-        </For>
+          }
+        >
+          <For each={MissedMode.LENGTHS}>
+            {(count) => (
+              <TCButton
+                text={`${count}`}
+                active={MissedMode.length() === count}
+                onClick={() => {
+                  MissedMode.setLength(count);
+                  void restartTest();
+                }}
+              />
+            )}
+          </For>
+        </Show>
       </Show>
     </div>
   );

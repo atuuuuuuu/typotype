@@ -84,4 +84,38 @@
     height: 0.1em;
     width: 0.5em;
   }
+
+  &[data-ui-variant="thick"] {
+    width: 0.2em;
+  }
+
+  &[data-ui-variant="glow"] {
+    width: 0.1em;
+    box-shadow: 0 0 0.4em 0.05em var(--caret-color);
+  }
+
+  &[data-ui-variant="rainbow"] {
+    width: 0.12em;
+    background: linear-gradient(#ff5f6d, #ffc371, #47e891, #4fa8ff, #b06bff);
+    animation:
+      caretFlashSmooth 1s infinite,
+      caretHue 3s linear infinite;
+  }
+
+  // a small dot under the letter
+  &[data-ui-variant="dot"] {
+    height: 0.18em;
+    width: 0.5em;
+    background: radial-gradient(
+      circle,
+      var(--caret-color) 0.08em,
+      transparent 0.09em
+    );
+  }
+}
+
+@keyframes caretHue {
+  to {
+    filter: hue-rotate(360deg);
+  }
 }

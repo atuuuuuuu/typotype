@@ -26,6 +26,7 @@ import {
   showSuccessNotification,
 } from "../../../../states/notifications";
 import { showSimpleModal } from "../../../../states/simple-modal";
+import * as LocalThemes from "../../../../theme/local-themes";
 import {
   getTheme,
   setCustomThemeDraft,
@@ -91,6 +92,13 @@ export function Theme(): JSXElement {
         <div class="grid grid-cols-[repeat(auto-fill,minmax(17rem,1fr))] gap-2">
           <For each={getCustomThemes()}>
             {(theme) => <CustomThemeButton theme={theme} />}
+          </For>
+        </div>
+      </Show>
+      <Show when={!isAuthenticated() && LocalThemes.themes().length > 0}>
+        <div class="grid grid-cols-[repeat(auto-fill,minmax(17rem,1fr))] gap-2">
+          <For each={LocalThemes.themes()}>
+            {(theme) => <LocalThemeButton theme={theme} />}
           </For>
         </div>
       </Show>
@@ -216,6 +224,53 @@ export function Theme(): JSXElement {
                   return;
                 }
                 showSuccessNotification("Custom theme saved");
+              });
+            }}
+          />
+        </Show>
+        <Show when={!isAuthenticated()}>
+          <Button
+            text="save as new"
+            onClick={() => {
+              showSimpleModal({
+                title: "Save theme",
+                schema: z.object({ name: z.string().min(1).max(30) }),
+                inputs: { name: { type: "text", initVal: "my theme" } },
+                buttonText: "save",
+                execFn: async ({ name }) => {
+                  const colors = convertThemeToCustomColors(
+                    untrack(() => getTheme()),
+                  );
+                  LocalThemes.add(name ?? "custom", colors);
+                  setConfig("customThemeColors", colors);
+                  return { status: "success", message: "Theme saved" };
+                },
+              });
+            }}
+          />
+          <Button
+            text="import code"
+            onClick={() => {
+              showSimpleModal({
+                title: "Import theme code",
+                schema: z.object({ code: z.string().min(1) }),
+                inputs: {
+                  code: {
+                    type: "text",
+                    initVal: "",
+                    placeholder: "typotype:...",
+                  },
+                },
+                buttonText: "import",
+                execFn: async ({ code }) => {
+                  const theme = LocalThemes.fromCode(code ?? "");
+                  if (theme === null) {
+                    return { status: "error", message: "Invalid theme code" };
+                  }
+                  LocalThemes.add(theme.name, theme.colors);
+                  setConfig("customThemeColors", theme.colors);
+                  return { status: "success", message: "Theme imported" };
+                },
               });
             }}
           />
@@ -593,5 +648,58 @@ function Picker(props: { color: ColorName }): JSXElement {
         />
       </div>
     </div>
+  );
+}
+
+function LocalThemeButton(props: {
+  theme: LocalThemes.LocalTheme;
+}): JSXElement {
+  const colors = () => convertCustomColorsToTheme(props.theme.colors);
+  return (
+    <button
+      type="button"
+      style={{
+        "--bg": colors().bg,
+        "--main": colors().main,
+        "--sub": colors().sub,
+      }}
+      class={cn(
+        "group/theme grid grid-cols-[auto_1fr_auto] justify-between p-0 ring-4 ring-transparent",
+        "bg-(--bg) text-(--main)",
+        "hover:ring-(--main)",
+        "transition-[opacity,color,background,box-shadow] duration-125",
+      )}
+      onClick={() => setConfig("customThemeColors", [...props.theme.colors])}
+    >
+      <Button
+        variant="text"
+        fa={{ icon: "fa-link", fixedWidth: true }}
+        class={cn(
+          "mx-1 p-2",
+          "[--themable-button-hover-text:var(--main)] [--themable-button-text:var(--sub)]",
+          "opacity-0 group-hover/theme:opacity-100",
+        )}
+        onClick={(e) => {
+          e.stopPropagation();
+          void navigator.clipboard
+            .writeText(LocalThemes.toCode(props.theme))
+            .then(() => showNoticeNotification("Theme code copied"));
+        }}
+      />
+      <div>{props.theme.name}</div>
+      <Button
+        variant="text"
+        fa={{ icon: "fa-trash", fixedWidth: true }}
+        class={cn(
+          "mx-1 p-2",
+          "[--themable-button-hover-text:var(--main)] [--themable-button-text:var(--sub)]",
+          "opacity-0 group-hover/theme:opacity-100",
+        )}
+        onClick={(e) => {
+          e.stopPropagation();
+          LocalThemes.remove(props.theme.id);
+        }}
+      />
+    </button>
   );
 }

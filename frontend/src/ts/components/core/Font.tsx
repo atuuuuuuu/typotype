@@ -1,3 +1,4 @@
+import { KnownFontNameSchema } from "@monkeytype/schemas/fonts";
 import { createEffect, createResource, JSXElement, Show } from "solid-js";
 
 import { getConfig } from "../../config/store";
@@ -36,10 +37,24 @@ export function Font(): JSXElement {
     document.documentElement.style.setProperty("--font", fonts.join(","));
   });
 
+  // a font name we do not ship: try Google Fonts (installed fonts still win)
+  const googleFont = (): string | undefined => {
+    const name = getConfig.fontFamily;
+    if (localFont() !== undefined) return undefined;
+    if (KnownFontNameSchema.safeParse(name).success) return undefined;
+    return `https://fonts.googleapis.com/css2?family=${encodeURIComponent(
+      replaceUnderscoresWithSpaces(name),
+    )}&display=swap`;
+  };
+
   return (
-    <Show when={localFont()}>
-      {(url) => (
-        <style>{`
+    <>
+      <Show when={googleFont()}>
+        {(href) => <link rel="stylesheet" href={href()} />}
+      </Show>
+      <Show when={localFont()}>
+        {(url) => (
+          <style>{`
           @font-face {
             font-family: ${LOCAL_FONT_NAME};
             src: url(${url()});
@@ -47,7 +62,8 @@ export function Font(): JSXElement {
             font-style: normal;
             font-display: block;
           }`}</style>
-      )}
-    </Show>
+        )}
+      </Show>
+    </>
   );
 }

@@ -30,6 +30,7 @@ import * as MissedMode from "./engine/missed-mode";
 import * as LocalResults from "./engine/local-results";
 import * as LetterStats from "./engine/letter-stats";
 import * as Achievements from "./engine/achievements";
+import * as DailyChallenge from "./engine/daily-challenge";
 import * as Funbox from "./engine/funbox/funbox";
 import * as PaceCaret from "./engine/pace-caret";
 import * as TestTimer from "./engine/test-timer";
@@ -786,6 +787,7 @@ function storeTypoTypeResult(ce: ResultData["completedEvent"]): void {
     charStats: [...ce.charStats],
     missedMode: MissedMode.isActive(),
   });
+  if (MissedMode.kind() === "daily") DailyChallenge.record(ce.wpm, ce.acc);
   for (const a of Achievements.check(all)) {
     showSuccessNotification(`Achievement unlocked: ${a.name}`, {
       durationMs: 4000,

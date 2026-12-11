@@ -11,6 +11,7 @@ import { isAuthenticated } from "../../auth/state";
 import { setConfig, setQuoteLengthAll } from "../../config/setters";
 import { getConfig } from "../../config/store";
 import { hideModalAndClearChain, showModal } from "../../states/modals";
+import * as DailyChallenge from "../../test/engine/daily-challenge";
 import * as MissedMode from "../../test/engine/missed-mode";
 import { restartTest } from "../../test/test-logic";
 import { AnimatedModal } from "../common/AnimatedModal";
@@ -161,6 +162,17 @@ export function MobileTestConfigModal(): JSXElement {
             if (!MissedMode.start()) return;
             hideModalAndClearChain("MobileTestConfig");
             void restartTest();
+          }}
+        />
+        <MCButton
+          text="daily"
+          active={MissedMode.kind() === "daily"}
+          onClick={() => {
+            void DailyChallenge.start().then((ok) => {
+              if (!ok) return;
+              hideModalAndClearChain("MobileTestConfig");
+              void restartTest();
+            });
           }}
         />
         <MCButton

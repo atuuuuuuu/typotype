@@ -146,7 +146,7 @@ export class Caret {
   }
 
   private isFullWidth(): boolean {
-    return ["block", "outline", "underline"].includes(this.style);
+    return ["block", "outline", "underline", "dot"].includes(this.style);
   }
 
   private setPosition(options: {
@@ -599,7 +599,7 @@ export class Caret {
     top += letter.offsetTop;
     top += wordEl.getOffsetTop();
 
-    if (this.style === "underline") {
+    if (this.style === "underline" || this.style === "dot") {
       // if style is underline, add the height of the letter to the top
       top += letter.offsetHeight;
     } else {

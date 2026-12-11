@@ -42,6 +42,10 @@ export const CaretStyleSchema = z.enum([
   "block",
   "outline",
   "underline",
+  "thick",
+  "glow",
+  "rainbow",
+  "dot",
   "carrot",
   "banana",
   "monkey",
@@ -173,6 +177,10 @@ export const PlaySoundOnClickSchema = z.enum([
   "24",
   "25",
   "26",
+  "27",
+  "28",
+  "29",
+  "30",
 ]);
 export type PlaySoundOnClick = z.infer<typeof PlaySoundOnClickSchema>;
 

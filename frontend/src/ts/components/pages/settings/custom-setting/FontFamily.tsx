@@ -170,7 +170,7 @@ export function FontFamily(): JSXElement {
                 onClick={() => {
                   showSimpleModal({
                     title: "Custom font",
-                    text: "Make sure you have the font installed on your computer before applying",
+                    text: "Type any Google Fonts name (like Space Mono or JetBrains Mono). It loads from Google Fonts; installed fonts also work.",
                     buttonText: "apply",
                     schema: z.object({
                       fontName: FontNameSchema,

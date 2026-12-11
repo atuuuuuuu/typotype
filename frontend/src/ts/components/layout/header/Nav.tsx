@@ -102,6 +102,18 @@ export function Nav(): JSXElement {
       <Button
         variant="text"
         fa={{
+          icon: "fa-flag-checkered",
+          fixedWidth: true,
+        }}
+        dataset={{
+          "data-nav-item": "race",
+        }}
+        class={buttonClass()}
+        to="/race"
+      />
+      <Button
+        variant="text"
+        fa={{
           icon: "fa-info",
           fixedWidth: true,
         }}

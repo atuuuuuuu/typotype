@@ -27,6 +27,10 @@ export const soundsConfig: SoundConfigType = {
   24: { numberOfSounds: 10 },
   25: { numberOfSounds: 10 },
   26: { numberOfSounds: 10 },
+  27: { validNotes: ["C", "D", "Eb", "F", "G", "A", "Bb"] },
+  28: { validNotes: ["C", "Eb", "F", "Gb", "G", "Bb"] },
+  29: { validNotes: ["C", "Db", "F", "G", "Ab"] },
+  30: { validNotes: ["C", "D", "E", "Gb", "G", "A", "B"] },
 };
 
 export type ClickSoundConfig = {

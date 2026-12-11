@@ -23,10 +23,10 @@ const lengthLS = new LocalStorageWithSchema({
   fallback: 25,
 });
 
-export type Kind = "missed" | "letters";
+export type Kind = "missed" | "letters" | "daily";
 const [kind, setKind] = createSignal<Kind | null>(null);
 const isActive = (): boolean => kind() !== null;
-// weak-letters practice draws from a fixed word list picked at start
+// weak-letters practice and the daily challenge use a word list picked at start
 let lettersPool: string[] = [];
 const [length, setLengthSignal] = createSignal(lengthLS.get());
 export { isActive, kind, length };
@@ -44,9 +44,17 @@ export function pool(history: Record<string, number>): string[] {
 
 function apply(): boolean {
   const words =
-    kind() === "letters" ? lettersPool : pool(MissedWordsHistory.get());
+    kind() === "missed" ? pool(MissedWordsHistory.get()) : lettersPool;
   if (words.length === 0) return false;
   CustomText.setPipeDelimiter(false);
+  if (kind() === "daily") {
+    // same words in the same order for everyone
+    CustomText.setText(lettersPool);
+    CustomText.setMode("repeat");
+    CustomText.setLimitMode("word");
+    CustomText.setLimitValue(lettersPool.length);
+    return true;
+  }
   CustomText.setText(words);
   CustomText.setMode("random");
   CustomText.setLimitMode("word");
@@ -58,13 +66,13 @@ function apply(): boolean {
  * Starts missed mode, or weak-letters practice when given its words. False
  * (with a notice) when there is nothing to practise yet.
  */
-export function start(letterWords?: string[]): boolean {
+export function start(letterWords?: string[], as?: Kind): boolean {
   const wasActive = isActive();
   const prevKind = kind();
   if (!wasActive) {
     before = { mode: getConfig.mode, customText: CustomText.getData() };
   }
-  const next: Kind = letterWords === undefined ? "missed" : "letters";
+  const next: Kind = as ?? (letterWords === undefined ? "missed" : "letters");
   if (letterWords !== undefined) lettersPool = letterWords;
   setKind(next);
   if (!apply()) {
@@ -79,7 +87,12 @@ export function start(letterWords?: string[]): boolean {
   }
   setConfig("mode", "custom", { nosave: true });
   setCustomTextIndicator({
-    name: next === "missed" ? "missed words" : "weak letters",
+    name:
+      next === "missed"
+        ? "missed words"
+        : next === "letters"
+          ? "weak letters"
+          : "daily challenge",
     isLong: false,
   });
   return true;

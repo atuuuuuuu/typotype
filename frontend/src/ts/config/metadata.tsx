@@ -210,6 +210,10 @@ const caretOptionsMetadata = {
   default: {},
   outline: {},
   underline: {},
+  thick: {},
+  glow: {},
+  rainbow: {},
+  dot: {},
 };
 // picking a theme by hand turns auto switch off. whole-config applies set
 // autoSwitchTheme last, so it is still the default (off) when this runs there
@@ -1000,6 +1004,10 @@ const configMetadataEntries = {
       "24": { displayString: "razer green" },
       "25": { displayString: "tealios v2" },
       "26": { displayString: "trust gxt" },
+      "27": { displayString: "dorian" },
+      "28": { displayString: "blues" },
+      "29": { displayString: "japanese" },
+      "30": { displayString: "lydian" },
     },
     fa: { icon: "fa-volume-up" },
     displayString: "play sound on click",

@@ -12,6 +12,7 @@ import {
   captureAndCopyToClipboard,
   captureAndDownload,
 } from "../../../../test/screenshot";
+import { shareCard } from "../../../../test/share-card";
 import { repeatTest, restartTest } from "../../../../test/test-logic";
 import { toggleResultWords } from "../../../../test/words-history";
 import { FaObject } from "../../../../types/font-awesome";
@@ -86,6 +87,12 @@ export function ResultButtons(props: { glarses: boolean }): JSXElement {
           }}
         />
       </Show>
+      <ResultButton
+        text="Share result card"
+        fa={{ icon: "fa-share-alt" }}
+        data-ui-element="shareCardButton"
+        onClick={() => void shareCard()}
+      />
       <Show when={import.meta.env.DEV}>
         <ResultButton
           text="View in event log viewer (dev)"

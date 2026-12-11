@@ -4,7 +4,7 @@
     "ignore": ["firebase.json", "**/.*", "**/node_modules/**"],
     "rewrites": [
       {
-        "source": "/@(test|settings|account|about|login|profile|friends|account-settings|leaderboards|history){,/**}",
+        "source": "/@(test|settings|account|about|login|profile|friends|account-settings|leaderboards|history|race){,/**}",
         "destination": "/index.html"
       },
       {
