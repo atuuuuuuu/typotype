@@ -19,6 +19,8 @@ import {
   wpm,
 } from "../../race/race-utils";
 import { showNoticeNotification } from "../../states/notifications";
+import * as Achievements from "../../test/engine/achievements";
+import * as LocalResults from "../../test/engine/local-results";
 import { cn } from "../../utils/cn";
 import { Button } from "../common/Button";
 import { H2, H3 } from "../common/Headers";
@@ -215,6 +217,7 @@ function RaceRoom(props: {
     });
   };
 
+  let countedRace = "";
   const onType = (value: string): void => {
     const r = raceState();
     if (r === null || phase() !== "racing" || finished()) return;
@@ -229,6 +232,17 @@ function RaceRoom(props: {
       wpm: wpm(done, elapsed),
       finishMs: complete ? elapsed : null,
     });
+    if (complete && countedRace !== r.raceId) {
+      countedRace = r.raceId;
+      const others = players().filter(
+        ([id, p]) => id !== selfId() && p.raceId === r.raceId,
+      );
+      // a race only counts with someone else in it
+      if (others.length > 0) {
+        const won = others.every(([, p]) => p.finishMs === null);
+        Achievements.recordRace(won, LocalResults.results());
+      }
+    }
   };
 
   const copyLink = (): void => {

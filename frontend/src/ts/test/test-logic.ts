@@ -788,11 +788,7 @@ function storeTypoTypeResult(ce: ResultData["completedEvent"]): void {
     missedMode: MissedMode.isActive(),
   });
   if (MissedMode.kind() === "daily") DailyChallenge.record(ce.wpm, ce.acc);
-  for (const a of Achievements.check(all)) {
-    showSuccessNotification(`Achievement unlocked: ${a.name}`, {
-      durationMs: 4000,
-    });
-  }
+  Achievements.checkAndCelebrate(Achievements.context(all));
 }
 
 function onResult({

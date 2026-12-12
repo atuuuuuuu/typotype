@@ -36,6 +36,7 @@ import { MinBurst } from "./custom-setting/MinBurst";
 import { MinSpeed } from "./custom-setting/MinSpeed";
 import { PaceCaret } from "./custom-setting/PaceCaret";
 import { Presets } from "./custom-setting/Presets";
+import { Setups } from "./custom-setting/Setups";
 import { SoundVolume } from "./custom-setting/SoundVolume";
 import { Tags } from "./custom-setting/Tags";
 import { Theme } from "./custom-setting/Theme";
@@ -66,6 +67,9 @@ export function SettingsPage(): JSXElement {
       <SettingsSearch />
       {/* while filtering, lay the matching sections out with a uniform gap */}
       <div class={cn(isSettingsSearchActive() && "grid gap-8")}>
+        <Section title="setups">
+          <Setups />
+        </Section>
         <Section title="behavior">
           <Show when={isAuthenticated()}>
             <Tags />

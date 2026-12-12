@@ -114,6 +114,18 @@ export function Nav(): JSXElement {
       <Button
         variant="text"
         fa={{
+          icon: "fa-trophy",
+          fixedWidth: true,
+        }}
+        dataset={{
+          "data-nav-item": "achievements",
+        }}
+        class={buttonClass()}
+        to="/achievements"
+      />
+      <Button
+        variant="text"
+        fa={{
           icon: "fa-info",
           fixedWidth: true,
         }}

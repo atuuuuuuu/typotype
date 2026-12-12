@@ -14,11 +14,9 @@ import * as MissedMode from "../../test/engine/missed-mode";
 import * as MissedWordsHistory from "../../test/engine/missed-words-history";
 import { restartTest } from "../../test/test-logic";
 import { getTheme } from "../../theme/state";
-import { cn } from "../../utils/cn";
 import { getLanguage } from "../../utils/json-data";
 import { Button } from "../common/Button";
 import { ChartJs } from "../common/ChartJs";
-import { Fa } from "../common/Fa";
 import { H2, H3 } from "../common/Headers";
 
 const KEY_ROWS = ["qwertyuiop", "asdfghjkl", "zxcvbnm"];
@@ -373,33 +371,13 @@ export function HistoryPage(): JSXElement {
       <section>
         <H3
           fa={{ icon: "fa-trophy" }}
-          text={`achievements ${Object.keys(Achievements.unlocked()).length}/${Achievements.ACHIEVEMENTS.length}`}
+          text={`achievements ${Achievements.unlockedCount()}/${Achievements.ACHIEVEMENTS.length}`}
         />
-        <div class="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-          <For each={Achievements.ACHIEVEMENTS}>
-            {(a) => {
-              const at = () => Achievements.unlocked()[a.id];
-              return (
-                <div
-                  class={cn("flex items-center gap-3 rounded bg-sub-alt p-3", {
-                    "opacity-40": at() === undefined,
-                  })}
-                >
-                  <Fa
-                    icon={
-                      at() === undefined ? "fa-lock" : (a.icon as "fa-lock")
-                    }
-                    class={at() === undefined ? "text-sub" : "text-main"}
-                  />
-                  <div>
-                    <div>{a.name}</div>
-                    <div class="text-sm text-sub">{a.description}</div>
-                  </div>
-                </div>
-              );
-            }}
-          </For>
-        </div>
+        <Button
+          text="see all achievements"
+          fa={{ icon: "fa-trophy" }}
+          onClick={() => void navigate({ to: "/achievements" })}
+        />
       </section>
 
       <Show when={results().length > 0}>

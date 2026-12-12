@@ -20,6 +20,7 @@ import { PageSwitcher } from "../components/core/PageSwitcher";
 import { AboutPage } from "../components/pages/AboutPage";
 import { HistoryPage } from "../components/pages/HistoryPage";
 import { RacePage } from "../components/pages/RacePage";
+import { AchievementsPage } from "../components/pages/AchievementsPage";
 import { AccountSettingsPage } from "../components/pages/account-settings/AccountSettingsPage";
 import { AccountPage } from "../components/pages/account/AccountPage";
 import { FriendsPage } from "../components/pages/connections/FriendsPage";
@@ -68,6 +69,7 @@ export type PageName =
   | "about"
   | "history"
   | "race"
+  | "achievements"
   | "settings"
   | "account"
   | "login"
@@ -243,6 +245,13 @@ const history = createRoute({
   path: "/history",
   staticData: { page: "history" },
   component: createRouterPage(HistoryPage),
+});
+
+const achievements = createRoute({
+  getParentRoute: () => userDataRoute,
+  path: "/achievements",
+  staticData: { page: "achievements" },
+  component: createRouterPage(AchievementsPage),
 });
 
 const race = createRoute({
@@ -455,6 +464,7 @@ export const routeTree = root.addChildren([
     leaderboards,
     history,
     race,
+    achievements,
     about,
     settings,
     login,

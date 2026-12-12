@@ -9,6 +9,7 @@ import { isDevEnvironment } from "../../../utils/env";
 import { Button } from "../../common/Button";
 import { Fa } from "../../common/Fa";
 import { ScrollToTop } from "../footer/ScrollToTop";
+import { AchievementCelebration } from "./AchievementCelebration";
 import { FpsCounter } from "./FpsCounter";
 import { LoaderBar } from "./LoaderBar";
 import { MediaQueryDebugger } from "./MediaQueryDebugger";
@@ -36,6 +37,7 @@ export function Overlays(): JSXElement {
         <Fa icon="fa-terminal" />
       </button>
       <Notifications />
+      <AchievementCelebration />
       <MediaQueryDebugger />
       <LoaderBar />
       <FpsCounter />

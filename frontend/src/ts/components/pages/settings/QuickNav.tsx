@@ -17,6 +17,15 @@ export function QuickNav(props: { class?: string }): JSXElement {
         <Button
           class={cn(buttonClass, "pl-6")}
           variant="text"
+          href="#group_setups"
+          text="setups"
+          fa={{
+            icon: "fa-magic",
+          }}
+        />
+        <Button
+          class={buttonClass}
+          variant="text"
           href="#group_behavior"
           text="behavior"
           fa={{

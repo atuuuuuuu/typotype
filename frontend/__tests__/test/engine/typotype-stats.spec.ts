@@ -134,13 +134,36 @@ describe("letter stats", () => {
 });
 
 describe("achievements", () => {
-  it("unlocks once and reports only new ones", () => {
-    const first = Achievements.check([result({ wpm: 61 })]).map((a) => a.id);
-    expect(first).toEqual(
-      expect.arrayContaining(["first-test", "wpm-40", "wpm-60"]),
-    );
-    expect(first).not.toContain("wpm-80");
-    expect(Achievements.check([result({ wpm: 61 })])).toEqual([]);
+  const ctx = (rs: LocalResults.LocalResult[]): Achievements.Context => ({
+    results: rs,
+    races: { finished: 0, wins: 0 },
+    dailyDays: 0,
+  });
+
+  it("does not hand out speed badges for short or sloppy tests", () => {
+    expect(
+      Achievements.check(ctx([result({ wpm: 150, testDuration: 15 })])),
+    ).toEqual([]);
+    expect(
+      Achievements.check(
+        ctx([result({ wpm: 150, testDuration: 60, acc: 90 })]),
+      ),
+    ).toEqual([]);
+  });
+
+  it("unlocks once, best tier first, and reports only new ones", () => {
+    const rs = [result({ wpm: 105, testDuration: 60, acc: 97 })];
+    const first = Achievements.check(ctx(rs)).map((a) => a.id);
+    expect(first).toEqual(["wpm-100", "wpm-70"]);
+    expect(Achievements.check(ctx(rs))).toEqual([]);
+  });
+
+  it("counts races", () => {
+    const got = Achievements.check({
+      ...ctx([]),
+      races: { finished: 1, wins: 1 },
+    }).map((a) => a.id);
+    expect(got).toEqual(["race-win", "race-1"]);
   });
 });
 
