@@ -21,7 +21,11 @@ const player = (p: Partial<Player>): Player => ({
   raceId: "r",
   typed: 0,
   wpm: 0,
+  acc: 100,
   finishMs: null,
+  readyRound: -1,
+  syncedTo: "",
+  seq: 0,
   ...p,
 });
 

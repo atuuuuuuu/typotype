@@ -1,20 +1,33 @@
 import {
-  For,
-  JSXElement,
-  Show,
+  createEffect,
   createMemo,
   createSignal,
+  For,
+  JSXElement,
+  on,
   onCleanup,
+  Show,
   untrack,
 } from "solid-js";
-import { joinRoom } from "trystero";
 
+import { joinLobby, joinRaceRoom, Lobby } from "../../race/connection";
+import {
+  LANGUAGES,
+  LENGTHS,
+  MAX_RACERS,
+  MIN_RACERS,
+  phaseAt,
+  QuoteLength,
+  Race,
+  readyRacers,
+  roomAd,
+  RoomConfig,
+} from "../../race/protocol";
 import {
   correctPrefix,
   makeRoomCode,
   normalizeRoomCode,
   Player,
-  RaceState,
   standings,
   wpm,
 } from "../../race/race-utils";
@@ -25,30 +38,8 @@ import { cn } from "../../utils/cn";
 import { Button } from "../common/Button";
 import { H2, H3 } from "../common/Headers";
 
-// peer-to-peer: browsers find each other through public relays, then talk
-// directly over WebRTC. There is no TypoType server.
-const APP_ID = "typotype.atuuuuuuu.github.io";
-const COUNTDOWN_MS = 5000;
 const NAME_KEY = "typotypeRaceName";
-
-type Quote = { text: string; source: string; length: number };
-
-async function randomQuote(): Promise<{ text: string; source: string }> {
-  try {
-    const res = await fetch("/quotes/english.json");
-    const data = (await res.json()) as { quotes: Quote[] };
-    // medium quotes race best: long enough to pass people, short enough to finish
-    const pool = data.quotes.filter((q) => q.length >= 150 && q.length <= 350);
-    const q = pool[Math.floor(Math.random() * pool.length)];
-    if (q !== undefined) return { text: q.text, source: q.source };
-  } catch {
-    // fall through to the built-in text
-  }
-  return {
-    text: "The quick brown fox jumps over the lazy dog while the monkey types every word as fast as it can.",
-    source: "TypoType",
-  };
-}
+const TYPED_KEY = "typotypeRaceTyped";
 
 function roomFromUrl(): string {
   return normalizeRoomCode(
@@ -63,27 +54,53 @@ function setRoomInUrl(code: string | null): void {
   window.history.replaceState(window.history.state, "", url);
 }
 
+const seconds = (ms: number): string => `${(ms / 1000).toFixed(1)}s`;
+
 export function RacePage(): JSXElement {
   const [roomCode, setRoomCode] = createSignal(roomFromUrl());
+  // set only by the person who made the room, for the first snapshot
+  const [created, setCreated] = createSignal<RoomConfig | null>(null);
   const [name, setName] = createSignal(
     localStorage.getItem(NAME_KEY) ??
       `typist${Math.floor(Math.random() * 1000)}`,
   );
   const [joinInput, setJoinInput] = createSignal("");
+  const [length, setLength] = createSignal<QuoteLength>("medium");
+  const [language, setLanguage] = createSignal("english");
+  const [isPublic, setIsPublic] = createSignal(true);
 
-  const enter = (code: string): void => {
+  // the lobby lives as long as the page: browsing reads ads, hosting sends one
+  const lobby = joinLobby();
+  onCleanup(() => lobby.leave());
+
+  const cleanName = (): string =>
+    name().trim().slice(0, 20) || `typist${Math.floor(Math.random() * 1000)}`;
+
+  const enter = (code: string, config: RoomConfig | null = null): void => {
     const clean = normalizeRoomCode(code);
     if (clean.length !== 6) {
       showNoticeNotification("Room codes have 6 letters or numbers");
       return;
     }
-    localStorage.setItem(NAME_KEY, name());
+    localStorage.setItem(NAME_KEY, cleanName());
+    setName(cleanName());
+    setCreated(config);
     setRoomInUrl(clean);
     setRoomCode(clean);
   };
 
+  const create = (): void => {
+    enter(makeRoomCode(), {
+      name: `${cleanName()}'s room`,
+      language: language(),
+      length: length(),
+      isPublic: isPublic(),
+    });
+  };
+
   const leave = (): void => {
     setRoomInUrl(null);
+    setCreated(null);
     setRoomCode("");
   };
 
@@ -92,16 +109,17 @@ export function RacePage(): JSXElement {
       <section>
         <H2 fa={{ icon: "fa-flag-checkered" }} text="race" />
         <p class="text-sub">
-          Race friends on the same quote. Make a room, send the link, press
-          start. Connections go straight between browsers, so nothing is stored
-          anywhere.
+          Race other people on the same quote. Public rooms show up below for
+          anyone on this page; private rooms need the link. Connections go
+          straight between browsers, so nothing is stored anywhere.
         </p>
       </section>
       <Show
-        when={roomCode() !== ""}
+        when={roomCode()}
+        keyed
         fallback={
-          <section class="grid max-w-[600px] gap-4">
-            <label class="grid gap-1">
+          <>
+            <label class="grid max-w-[600px] gap-1">
               <span class="text-sub">your name</span>
               <input
                 class="rounded bg-sub-alt p-2 text-text"
@@ -110,136 +128,283 @@ export function RacePage(): JSXElement {
                 onInput={(e) => setName(e.currentTarget.value)}
               />
             </label>
-            <Button
-              text="create room"
-              fa={{ icon: "fa-plus" }}
-              onClick={() => enter(makeRoomCode())}
-            />
-            <form
-              class="flex gap-2"
-              onSubmit={(e) => {
-                e.preventDefault();
-                enter(joinInput());
-              }}
-            >
-              <input
-                class="grow rounded bg-sub-alt p-2 text-text uppercase"
-                placeholder="room code"
-                value={joinInput()}
-                onInput={(e) => setJoinInput(e.currentTarget.value)}
-              />
-              <Button type="submit" text="join" />
-            </form>
-          </section>
+            <RoomBrowser lobby={lobby} onJoin={(code) => enter(code)} />
+            <section class="grid gap-4">
+              <H3 fa={{ icon: "fa-plus" }} text="new room" />
+              <div class="flex flex-wrap items-center gap-2">
+                <For each={LENGTHS}>
+                  {(l) => (
+                    <Button
+                      text={l}
+                      active={length() === l}
+                      onClick={() => setLength(l)}
+                    />
+                  )}
+                </For>
+                <LanguageSelect value={language()} onChange={setLanguage} />
+                <Button
+                  text="public"
+                  fa={{ icon: "fa-globe" }}
+                  active={isPublic()}
+                  onClick={() => setIsPublic(true)}
+                />
+                <Button
+                  text="private"
+                  fa={{ icon: "fa-lock" }}
+                  active={!isPublic()}
+                  onClick={() => setIsPublic(false)}
+                />
+                <Button text="create room" onClick={create} />
+              </div>
+              <form
+                class="flex max-w-[600px] gap-2"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  enter(joinInput());
+                }}
+              >
+                <input
+                  class="grow rounded bg-sub-alt p-2 text-text uppercase"
+                  placeholder="room code"
+                  value={joinInput()}
+                  onInput={(e) => setJoinInput(e.currentTarget.value)}
+                />
+                <Button type="submit" text="join with code" />
+              </form>
+            </section>
+          </>
         }
       >
-        <RaceRoom code={roomCode()} name={name()} onLeave={leave} />
+        {(code) => (
+          <RaceRoomView
+            code={code}
+            name={untrack(cleanName)}
+            create={untrack(created)}
+            lobby={lobby}
+            onLeave={leave}
+          />
+        )}
       </Show>
     </div>
   );
 }
 
-function RaceRoom(props: {
+function LanguageSelect(props: {
+  value: string;
+  onChange: (language: string) => void;
+}): JSXElement {
+  return (
+    <select
+      class="rounded bg-sub-alt p-2 text-text"
+      aria-label="language"
+      value={props.value}
+      onChange={(e) => props.onChange(e.currentTarget.value)}
+    >
+      <For each={LANGUAGES}>
+        {(l) => (
+          <option value={l} selected={l === props.value}>
+            {l}
+          </option>
+        )}
+      </For>
+    </select>
+  );
+}
+
+function RoomBrowser(props: {
+  lobby: Lobby;
+  onJoin: (code: string) => void;
+}): JSXElement {
+  return (
+    <section class="grid gap-2">
+      <H3 fa={{ icon: "fa-door-open" }} text="open rooms" />
+      <p class="text-sm text-sub">
+        {props.lobby.people() === 0
+          ? "looking for other racers…"
+          : `${props.lobby.people()} other ${props.lobby.people() === 1 ? "person" : "people"} on this page`}
+      </p>
+      <Show
+        when={props.lobby.ads().length > 0}
+        fallback={
+          <p class="text-sub">
+            No open rooms right now. Create a public one and it shows up here
+            for everyone.
+          </p>
+        }
+      >
+        <div class="grid gap-1">
+          <For each={props.lobby.ads()}>
+            {(ad) => (
+              <div class="grid grid-cols-[1fr_auto] items-center gap-4 rounded p-2 hover:bg-sub-alt sm:grid-cols-[1fr_10em_5em_9em_auto]">
+                <div class="truncate">{ad.name}</div>
+                <div class="hidden text-sub sm:block">
+                  {ad.language} · {ad.length}
+                </div>
+                <div class="hidden text-sub sm:block">
+                  {ad.players}/{ad.max}
+                </div>
+                <div class="hidden text-sub sm:block">
+                  {ad.ready >= MIN_RACERS && ad.ready === ad.players
+                    ? "about to start"
+                    : "waiting"}
+                </div>
+                <Button text="join" onClick={() => props.onJoin(ad.code)} />
+              </div>
+            )}
+          </For>
+        </div>
+      </Show>
+    </section>
+  );
+}
+
+type Typed = { raceId: string; text: string; keys: number; errors: number };
+
+function RaceRoomView(props: {
   code: string;
   name: string;
+  create: RoomConfig | null;
+  lobby: Lobby;
   onLeave: () => void;
 }): JSXElement {
-  // identity "none": every tab is its own racer, no keys kept in storage
-  // a room lives as long as this component: the page remounts it per code
+  // the view is keyed by room code, so one connection per mount
   const code = untrack(() => props.code);
-  const playerName = untrack(() => props.name);
-  const room = joinRoom({ appId: APP_ID, identity: "none" }, code);
-  const race = room.makeState<RaceState>("race", null);
-  const me = room.makeUserState<Player>("player", {
-    name: playerName,
-    raceId: "",
-    typed: 0,
-    wpm: 0,
-    finishMs: null,
-  });
-
-  const [raceState, setRaceState] = createSignal<RaceState>(race.get());
-  const [players, setPlayers] = createSignal<[string, Player][]>([]);
-  const [selfId, setSelfId] = createSignal("");
+  const room = joinRaceRoom(
+    code,
+    untrack(() => props.name),
+    untrack(() => props.create),
+  );
   const [now, setNow] = createSignal(Date.now());
-  const [typed, setTyped] = createSignal("");
-
-  const refreshPlayers = (): void => {
-    setPlayers(Object.entries(me.getAll()) as [string, Player][]);
-  };
-
-  void room.getSelf().then((self) => setSelfId(self.userId));
-  // user state only shows up for others (and getAll) after a first set
-  void me.set(me.get());
-  const offRace = race.onChange((value) => {
-    setRaceState(value);
-    setTyped("");
-  });
-  const offPlayers = me.onChange(() => refreshPlayers(), { replay: true });
-  const offLeave = room.onUserLeave(() => refreshPlayers());
-  const timer = setInterval(() => setNow(Date.now()), 100);
-
+  const timer = setInterval(() => setNow(Date.now()), 50);
   onCleanup(() => {
     clearInterval(timer);
-    offRace();
-    offPlayers();
-    offLeave();
-    void room.leave();
+    props.lobby.advertise(null);
+    room.leave();
   });
 
-  const phase = createMemo((): "idle" | "countdown" | "racing" => {
-    const r = raceState();
-    if (r === null) return "idle";
-    return now() < r.startAt ? "countdown" : "racing";
+  const isHost = (): boolean => {
+    const s = room.snap();
+    return s !== null && s.host === room.selfId();
+  };
+
+  // public rooms advertise themselves while this tab is the host
+  createEffect(() => {
+    const s = room.snap();
+    props.lobby.advertise(
+      s !== null && isHost()
+        ? roomAd(code, s, room.players(), room.present())
+        : null,
+    );
   });
 
-  const mine = (): Player | undefined =>
-    players().find(([id]) => id === selfId())?.[1];
+  // local time of each race's start; fixed once known so a clock resync or a
+  // host change mid race cannot move the finish line
+  const starts = new Map<string, number>();
+  const localStart = (race: Race): number | null => {
+    const known = starts.get(race.raceId);
+    if (known !== undefined) return known;
+    const offset = room.offset();
+    if (offset === null) return null;
+    const local = race.startAt - offset;
+    starts.set(race.raceId, local);
+    return local;
+  };
+
+  const phase = createMemo(() => {
+    const s = room.snap();
+    if (s === null) return null;
+    if (s.stage !== "race" || s.race === null) return phaseAt(s, 0);
+    const start = localStart(s.race);
+    // not synced with the host yet: hold the countdown
+    if (start === null) return "countdown";
+    return now() < start ? "countdown" : "racing";
+  });
+
+  const race = (): Race | null => room.snap()?.race ?? null;
+
+  // re-render at the exact start instead of on the next 50 ms tick
+  createEffect(() => {
+    const r = race();
+    const start = r === null ? null : localStart(r);
+    if (start === null || start <= Date.now()) return;
+    const t = setTimeout(() => setNow(Date.now()), start - Date.now());
+    onCleanup(() => clearTimeout(t));
+  });
+  const inRace = (): boolean =>
+    race()?.participants.includes(room.selfId()) ?? false;
+
+  const loadTyped = (raceId: string): Typed => {
+    try {
+      const saved = JSON.parse(
+        sessionStorage.getItem(TYPED_KEY) ?? "null",
+      ) as Typed | null;
+      if (saved?.raceId === raceId) return saved;
+    } catch {
+      // ignore
+    }
+    return { raceId, text: "", keys: 0, errors: 0 };
+  };
+  const [typed, setTyped] = createSignal<Typed>({
+    raceId: "",
+    text: "",
+    keys: 0,
+    errors: 0,
+  });
+  // a reload mid race picks up where the racer was
+  createEffect(
+    on(
+      () => race()?.raceId,
+      (raceId) => {
+        if (raceId !== undefined) setTyped(loadTyped(raceId));
+      },
+    ),
+  );
+
+  const mine = (): Player | undefined => room.players()[room.selfId()];
   const finished = (): boolean => {
-    const r = raceState();
+    const r = race();
     const p = mine();
     return r !== null && p?.raceId === r.raceId && p.finishMs !== null;
   };
-  const allDone = (): boolean => {
-    const r = raceState();
-    if (r === null) return true;
-    const racers = players().filter(([, p]) => p.raceId === r.raceId);
-    return racers.length > 0 && racers.every(([, p]) => p.finishMs !== null);
-  };
 
-  const start = async (): Promise<void> => {
-    const quote = await randomQuote();
-    await race.set({
-      raceId: makeRoomCode(),
-      text: quote.text,
-      source: quote.source,
-      startAt: Date.now() + COUNTDOWN_MS,
-    });
-  };
-
-  let countedRace = "";
+  let counted = "";
   const onType = (value: string): void => {
-    const r = raceState();
-    if (r === null || phase() !== "racing" || finished()) return;
-    setTyped(value);
+    const r = race();
+    const start = r === null ? null : localStart(r);
+    if (r === null || start === null || phase() !== "racing" || finished()) {
+      return;
+    }
+    if (!inRace()) return;
+    const prev = typed().raceId === r.raceId ? typed() : loadTyped(r.raceId);
+    let { keys, errors } = prev;
+    // every added character is a keystroke; wrong ones count against accuracy
+    for (let i = prev.text.length; i < value.length; i++) {
+      keys++;
+      if (value[i] !== r.text[i]) errors++;
+    }
+    const next = { raceId: r.raceId, text: value, keys, errors };
+    setTyped(next);
+    sessionStorage.setItem(TYPED_KEY, JSON.stringify(next));
+
     const done = correctPrefix(r.text, value);
-    const elapsed = Date.now() - r.startAt;
+    const elapsed = Date.now() - start;
     const complete = done === r.text.length;
-    void me.set({
-      name: playerName,
+    room.progress({
       raceId: r.raceId,
       typed: done,
       wpm: wpm(done, elapsed),
+      acc: keys === 0 ? 100 : Math.round(((keys - errors) / keys) * 1000) / 10,
       finishMs: complete ? elapsed : null,
     });
-    if (complete && countedRace !== r.raceId) {
-      countedRace = r.raceId;
-      const others = players().filter(
-        ([id, p]) => id !== selfId() && p.raceId === r.raceId,
-      );
+    if (complete && counted !== r.raceId) {
+      counted = r.raceId;
+      const others = r.participants.filter((id) => id !== room.selfId());
       // a race only counts with someone else in it
       if (others.length > 0) {
-        const won = others.every(([, p]) => p.finishMs === null);
+        const won = others.every((id) => {
+          const p = room.players()[id];
+          return p?.raceId !== r.raceId || p.finishMs === null;
+        });
         Achievements.recordRace(won, LocalResults.results());
       }
     }
@@ -251,117 +416,289 @@ function RaceRoom(props: {
       .then(() => showNoticeNotification("Room link copied"));
   };
 
-  return (
-    <>
-      <section class="flex flex-wrap items-center gap-4">
-        <div>
-          room <span class="text-2xl text-main">{props.code}</span>
-        </div>
-        <Button text="copy link" fa={{ icon: "fa-link" }} onClick={copyLink} />
-        <Show
-          when={
-            phase() !== "countdown" &&
-            (phase() === "idle" || allDone() || finished())
-          }
-        >
-          <Button
-            text={raceState() === null ? "start race" : "new race"}
-            fa={{ icon: "fa-play" }}
-            onClick={() => void start()}
-          />
-        </Show>
-        <Button text="leave" variant="text" onClick={props.onLeave} />
-      </section>
+  const ready = createMemo(() => {
+    const s = room.snap();
+    return s === null ? [] : readyRacers(s, room.players(), room.present());
+  });
+  const amReady = (): boolean => room.snap()?.round === mine()?.readyRound;
 
-      <section>
-        <H3 fa={{ icon: "fa-users" }} text={`racers ${players().length}`} />
-        <div class="grid gap-2">
-          <For
-            each={
-              raceState() === null
-                ? players()
-                : [
-                    ...standings(players(), raceState()?.raceId ?? ""),
-                    ...players().filter(
-                      ([, p]) => p.raceId !== raceState()?.raceId,
-                    ),
-                  ]
+  // people in the room now, plus racers of the current race who dropped out
+  const shown = createMemo(() => {
+    const all = room.players();
+    const ids = new Set(room.present());
+    for (const id of race()?.participants ?? []) ids.add(id);
+    const entries = [...ids]
+      .filter((id) => all[id] !== undefined)
+      .map((id) => [id, all[id]] as [string, (typeof all)[string]]);
+    const r = race();
+    if (r === null || room.snap()?.stage === "waiting") return entries;
+    const racing = standings(
+      entries.filter(([id]) => r.participants.includes(id)),
+      r.raceId,
+    );
+    const rest = entries.filter(
+      ([id]) => !racing.some(([racer]) => racer === id),
+    );
+    return [...racing, ...rest];
+  });
+
+  return (
+    <Show
+      when={room.snap()}
+      fallback={
+        <section class="grid gap-4">
+          <p class="text-sub">
+            {room.error() ?? `Connecting to room ${code}…`}
+          </p>
+          <div>
+            <Button text="back to rooms" onClick={props.onLeave} />
+          </div>
+        </section>
+      }
+    >
+      {(snap) => (
+        <>
+          <section class="flex flex-wrap items-center gap-4">
+            <div>
+              {snap().config.name}{" "}
+              <span class="text-2xl text-main">{code}</span>
+            </div>
+            <span class="text-sub">
+              {snap().config.isPublic ? "public" : "private"} ·{" "}
+              {snap().config.language} · {snap().config.length}
+            </span>
+            <Button
+              text="copy link"
+              fa={{ icon: "fa-link" }}
+              onClick={copyLink}
+            />
+            <Button text="leave" variant="text" onClick={props.onLeave} />
+          </section>
+
+          <Show when={phase() === "waiting"}>
+            <section class="flex flex-wrap items-center gap-2">
+              <Show
+                when={isHost()}
+                fallback={
+                  <Button
+                    text={amReady() ? "ready" : "not ready"}
+                    fa={{ icon: amReady() ? "fa-check" : "fa-times" }}
+                    active={amReady()}
+                    onClick={() => room.setReady(!amReady())}
+                  />
+                }
+              >
+                <For each={LENGTHS}>
+                  {(l) => (
+                    <Button
+                      text={l}
+                      active={snap().config.length === l}
+                      onClick={() =>
+                        room.setConfig({ ...snap().config, length: l })
+                      }
+                    />
+                  )}
+                </For>
+                <LanguageSelect
+                  value={snap().config.language}
+                  onChange={(language) =>
+                    room.setConfig({ ...snap().config, language })
+                  }
+                />
+                <Button
+                  text="start race"
+                  fa={{ icon: "fa-play" }}
+                  disabled={
+                    ready().filter((id) => id !== room.selfId()).length <
+                    MIN_RACERS - 1
+                  }
+                  onClick={() => void room.start()}
+                />
+              </Show>
+              <span class="text-sub">
+                {isHost()
+                  ? ready().filter((id) => id !== room.selfId()).length === 0
+                    ? "start opens when someone else is ready"
+                    : "racers who are not ready watch this one"
+                  : "the host starts the race"}
+              </span>
+            </section>
+          </Show>
+
+          <section>
+            <H3
+              fa={{ icon: "fa-users" }}
+              text={`racers ${room.present().size}/${MAX_RACERS}`}
+            />
+            <div class="grid gap-2">
+              <For each={shown()}>
+                {([id, p], i) => {
+                  const racing = (): boolean =>
+                    phase() !== "waiting" &&
+                    race() !== null &&
+                    p.raceId === race()?.raceId;
+                  const pct = (): number =>
+                    racing() ? (p.typed / (race()?.text.length ?? 1)) * 100 : 0;
+                  const status = (): string => {
+                    if (!room.present().has(id)) return "left";
+                    if (phase() === "waiting") {
+                      if (ready().includes(id) || id === snap().host) {
+                        return "ready";
+                      }
+                      // pressed ready, clock not measured against the host yet
+                      return p.readyRound === snap().round
+                        ? "syncing"
+                        : "not ready";
+                    }
+                    if (!(race()?.participants.includes(id) ?? false)) {
+                      return "watching";
+                    }
+                    if (racing()) {
+                      return `${Math.round(p.wpm)} wpm ${Math.round(p.acc)}%`;
+                    }
+                    return "";
+                  };
+                  return (
+                    <div class="grid grid-cols-[8em_1fr_8em] items-center gap-4 sm:grid-cols-[12em_1fr_10em]">
+                      <div
+                        class={cn("truncate", {
+                          "text-main": id === room.selfId(),
+                          "text-sub": !room.present().has(id),
+                        })}
+                      >
+                        {p.finishMs !== null && racing() ? `${i() + 1}. ` : ""}
+                        {p.name}
+                        {id === snap().host ? " (host)" : ""}
+                      </div>
+                      <div class="h-3 rounded bg-sub-alt">
+                        <div
+                          class="h-3 rounded bg-main transition-[width] duration-200"
+                          style={{ width: `${pct()}%` }}
+                        ></div>
+                      </div>
+                      <div class="text-right text-sub">{status()}</div>
+                    </div>
+                  );
+                }}
+              </For>
+            </div>
+            <Show
+              when={phase() === "waiting" && room.present().size < MIN_RACERS}
+            >
+              <p class="mt-2 text-sub">
+                Waiting for others.{" "}
+                {snap().config.isPublic
+                  ? "This room is listed for everyone on the race page."
+                  : "Send them the room link."}
+              </p>
+            </Show>
+          </section>
+
+          <Show when={phase() === "finished"}>
+            <section class="grid gap-2">
+              <H3 fa={{ icon: "fa-trophy" }} text="results" />
+              <div class="grid grid-cols-[2em_1fr_5em_5em_5em] gap-2">
+                <div class="text-sub">#</div>
+                <div class="text-sub">name</div>
+                <div class="text-right text-sub">wpm</div>
+                <div class="text-right text-sub">acc</div>
+                <div class="text-right text-sub">time</div>
+                <For each={snap().results}>
+                  {(r, i) => (
+                    <>
+                      <div class="text-sub">{i() + 1}</div>
+                      <div
+                        class={cn("truncate", {
+                          "text-main": r.userId === room.selfId(),
+                        })}
+                      >
+                        {r.name}
+                      </div>
+                      <div class="text-right">{Math.round(r.wpm)}</div>
+                      <div class="text-right">{Math.round(r.acc)}%</div>
+                      <div class="text-right">
+                        {r.finishMs === null ? "dnf" : seconds(r.finishMs)}
+                      </div>
+                    </>
+                  )}
+                </For>
+              </div>
+              <div class="flex items-center gap-4">
+                <Show
+                  when={isHost()}
+                  fallback={
+                    <span class="text-sub">
+                      waiting for the host to open the next race
+                    </span>
+                  }
+                >
+                  <Button
+                    text="next race"
+                    fa={{ icon: "fa-redo" }}
+                    onClick={room.nextRace}
+                  />
+                </Show>
+              </div>
+            </section>
+          </Show>
+
+          <Show
+            when={
+              phase() === "countdown" || phase() === "racing" ? race() : null
             }
           >
-            {([id, p], i) => {
-              const inRace = (): boolean => p.raceId === raceState()?.raceId;
-              const pct = (): number =>
-                inRace() && raceState() !== null
-                  ? (p.typed / (raceState()?.text.length ?? 1)) * 100
-                  : 0;
-              return (
-                <div class="grid grid-cols-[10em_1fr_6em] items-center gap-4">
-                  <div class={cn("truncate", { "text-main": id === selfId() })}>
-                    {p.finishMs !== null && inRace() ? `${i() + 1}. ` : ""}
-                    {p.name}
+            {(r) => (
+              <section class="grid gap-4">
+                <Show when={phase() === "countdown"}>
+                  <div class="text-center text-6xl text-main">
+                    {(() => {
+                      const start = localStart(r());
+                      return start === null
+                        ? "…"
+                        : Math.max(1, Math.ceil((start - now()) / 1000));
+                    })()}
                   </div>
-                  <div class="h-3 rounded bg-sub-alt">
-                    <div
-                      class="h-3 rounded bg-main transition-[width] duration-200"
-                      style={{ width: `${pct()}%` }}
-                    ></div>
-                  </div>
-                  <div class="text-right text-sub">
-                    {inRace() ? `${Math.round(p.wpm)} wpm` : "waiting"}
-                  </div>
-                </div>
-              );
-            }}
-          </For>
-        </div>
-        <Show when={players().length < 2}>
-          <p class="mt-2 text-sub">
-            Waiting for others. Send them the room link.
-          </p>
-        </Show>
-      </section>
-
-      <Show when={raceState()}>
-        {(r) => (
-          <section class="grid gap-4">
-            <Show when={phase() === "countdown"}>
-              <div class="text-center text-6xl text-main">
-                {Math.ceil((r().startAt - now()) / 1000)}
-              </div>
-            </Show>
-            <p class="text-2xl leading-relaxed">
-              <RaceText text={r().text} typed={typed()} />
-            </p>
-            <p class="text-sm text-sub">{r().source}</p>
-            <input
-              class="rounded bg-sub-alt p-3 text-xl text-text"
-              disabled={phase() !== "racing" || finished()}
-              placeholder={
-                finished()
-                  ? `finished: ${Math.round(mine()?.wpm ?? 0)} wpm`
-                  : phase() === "racing"
-                    ? "type here"
-                    : "get ready"
-              }
-              value={typed()}
-              autocomplete="off"
-              ref={(el) => {
-                // focus as soon as typing opens
-                const t = setInterval(() => {
-                  if (phase() === "racing" && !finished()) {
-                    el.focus();
-                    clearInterval(t);
+                </Show>
+                <p class="text-2xl leading-relaxed">
+                  <RaceText text={r().text} typed={typed().text} />
+                </p>
+                <p class="text-sm text-sub">{r().source}</p>
+                <Show
+                  when={inRace()}
+                  fallback={
+                    <p class="text-sub">
+                      You joined during this race. You are in the next one.
+                    </p>
                   }
-                }, 100);
-                onCleanup(() => clearInterval(t));
-              }}
-              onInput={(e) => onType(e.currentTarget.value)}
-              onPaste={(e) => e.preventDefault()}
-            />
-          </section>
-        )}
-      </Show>
-    </>
+                >
+                  <input
+                    class="rounded bg-sub-alt p-3 text-xl text-text"
+                    disabled={phase() !== "racing" || finished()}
+                    placeholder={
+                      finished()
+                        ? `finished: ${Math.round(mine()?.wpm ?? 0)} wpm`
+                        : phase() === "racing"
+                          ? "type here"
+                          : "get ready"
+                    }
+                    value={typed().text}
+                    autocomplete="off"
+                    ref={(el) => {
+                      // focus the moment typing opens
+                      createEffect(() => {
+                        if (phase() === "racing" && !finished()) el.focus();
+                      });
+                    }}
+                    onInput={(e) => onType(e.currentTarget.value)}
+                    onPaste={(e) => e.preventDefault()}
+                  />
+                </Show>
+              </section>
+            )}
+          </Show>
+        </>
+      )}
+    </Show>
   );
 }
 

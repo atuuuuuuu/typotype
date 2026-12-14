@@ -7,17 +7,18 @@ export type Player = {
   // correctly typed characters
   typed: number;
   wpm: number;
+  // percent of keystrokes that were correct
+  acc: number;
   // ms from race start to finish, null while racing
   finishMs: number | null;
+  // the room round this player pressed ready for (-1: not ready)
+  readyRound: number;
+  // the host whose clock this player has measured ("" until measured)
+  syncedTo: string;
+  // grows with every update from this player's device (also across reloads),
+  // so a relayed copy never overwrites a newer direct one
+  seq: number;
 };
-
-export type RaceState = {
-  raceId: string;
-  text: string;
-  source: string;
-  // epoch ms when typing opens for everyone
-  startAt: number;
-} | null;
 
 const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
