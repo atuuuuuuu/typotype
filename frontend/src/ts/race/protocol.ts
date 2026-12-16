@@ -11,9 +11,9 @@ import { Player } from "./race-utils";
 export const MAX_RACERS = 8;
 export const MIN_RACERS = 2;
 export const COUNTDOWN_MS = 5000;
-// a lobby ad is dropped when its host has not repeated it for this long
-export const AD_INTERVAL_MS = 4000;
-export const AD_TTL_MS = 12000;
+// a directory ad is dropped when its host has not repeated it for this long
+// (hosts repeat every 10 s, so three missed heartbeats)
+export const AD_TTL_MS = 35_000;
 
 export const LENGTHS = ["short", "medium", "long"] as const;
 export type QuoteLength = (typeof LENGTHS)[number];
@@ -90,6 +90,8 @@ export type RoomAd = {
   // false: the room closed, started or filled up; drop it now
   open: boolean;
   name: string;
+  // host's player name
+  host: string;
   players: number;
   ready: number;
   max: number;
@@ -282,6 +284,7 @@ export function roomAd(
     open:
       snap.config.isPublic && snap.stage === "waiting" && count < MAX_RACERS,
     name: snap.config.name,
+    host: players[snap.host]?.name ?? "",
     players: count,
     // the host counts as ready: starting is their ready button
     ready: new Set([...readyRacers(snap, players, online), snap.host]).size,
@@ -434,11 +437,12 @@ export function parseSnapshot(v: unknown): Snapshot | null {
 
 export function parseAd(v: unknown): RoomAd | null {
   if (!isObj(v)) return null;
-  const { code, open, name, players, ready, max, language, length } = v;
+  const { code, open, name, host, players, ready, max, language, length } = v;
   if (!isCode(code) || typeof open !== "boolean" || !isStr(name, 40)) {
     return null;
   }
+  if (!isStr(host, 20)) return null;
   if (!isNum(players) || !isNum(ready) || !isNum(max)) return null;
   if (!isStr(language, 40) || !isLength(length)) return null;
-  return { code, open, name, players, ready, max, language, length };
+  return { code, open, name, host, players, ready, max, language, length };
 }

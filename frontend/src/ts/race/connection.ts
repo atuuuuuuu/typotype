@@ -1,6 +1,8 @@
 // network side of races: Trystero rooms over public Nostr relays (signaling
-// only), then WebRTC data channels between browsers. There is no TypoType
-// server, so the site stays static on GitHub Pages.
+// only), then WebRTC data channels between browsers. When two browsers cannot
+// connect directly (strict NATs, no TURN), the same messages also go through
+// the relays (relay-room.ts), slower but from any network. There is no
+// TypoType server, so the site stays static on GitHub Pages.
 //
 // Plain actions (messages) carry everything. Trystero's makeState is not used
 // because it drops records stamped more than 10 s ahead of the receiver's
@@ -10,13 +12,17 @@ import { Accessor, createSignal } from "solid-js";
 import {
   createUserIdentity,
   exportUserIdentity,
+  getRelaySockets,
   importUserIdentity,
   joinRoom,
+  type TurnServerConfig,
   type UserIdentity,
 } from "trystero";
+import { envConfig } from "virtual:env-config";
+
+import { RELAYS } from "./directory";
 
 import {
-  AD_INTERVAL_MS,
   ClockSample,
   electHost,
   endRace,
@@ -24,11 +30,9 @@ import {
   isNewer,
   LANGUAGES,
   LENGTH_RANGE,
-  liveAds,
   MAX_RACERS,
   MIN_RACERS,
   newRace,
-  parseAd,
   mergePlayers,
   parsePlayer,
   parseRoster,
@@ -36,25 +40,25 @@ import {
   raceOver,
   readyRacers,
   rematch,
-  RoomAd,
   RoomConfig,
-  SeenAd,
   Snapshot,
   takeOver,
 } from "./protocol";
 import { makeRoomCode, Player } from "./race-utils";
+import { openRelayRoom, RelayMsg } from "./relay-room";
 
 export const APP_ID = "typotype.atuuuuuuu.github.io";
-const LOBBY_ROOM = "public-lobby-v2";
 const IDENTITY_KEY = "typotypeRaceIdentity";
-// a joiner with no snapshot by then is in a room nobody hosts
-const JOIN_TIMEOUT_MS = 15_000;
 // time a vanished host gets to come back before someone else takes over
 const HOST_GRACE_MS = 3000;
 const RESYNC_MS = 20_000;
 const SNAP_HEARTBEAT_MS = 3000;
 const PLAYER_HEARTBEAT_MS = 3000;
 const CLOCK_SAMPLES = 6;
+// relay-only players count as gone after this long without a message
+const RELAY_TIMEOUT_MS = 10_000;
+// shortest gap between two progress updates over the relays (rate limits)
+const RELAY_PLAYER_GAP_MS = 1000;
 
 const quiet = (p: Promise<unknown>): void => {
   // sends fail when a peer drops mid-send; the heartbeats repair state
@@ -62,6 +66,24 @@ const quiet = (p: Promise<unknown>): void => {
 };
 
 let identity: Promise<UserIdentity> | undefined;
+
+/**
+ * TURN servers from the build (TURN_SERVERS, a JSON array of RTCIceServer).
+ * Without one, two players behind strict NATs (many mobile and office
+ * networks) cannot connect: STUN alone only finds direct routes.
+ */
+function turnServers(): TurnServerConfig[] | undefined {
+  if (envConfig.turnServers === "") return undefined;
+  try {
+    const parsed = JSON.parse(envConfig.turnServers) as TurnServerConfig[];
+    return Array.isArray(parsed) ? parsed : undefined;
+  } catch {
+    console.warn("[race] TURN_SERVERS is not valid JSON; ignoring it");
+    return undefined;
+  }
+}
+
+export const hasTurn = turnServers() !== undefined;
 
 /** One identity per tab: a reload rejoins as the same racer, another tab is another racer. */
 async function tabIdentity(): Promise<UserIdentity> {
@@ -106,92 +128,21 @@ export async function pickPassage(
   };
 }
 
-export type Lobby = {
-  ads: Accessor<RoomAd[]>;
-  // other people on the race page right now
-  people: Accessor<number>;
-  advertise: (ad: RoomAd | null) => void;
-  leave: () => void;
-};
-
-/**
- * Everyone on the race page joins one well-known room. Hosts of public rooms
- * repeat a small ad there; viewers keep ads they heard recently.
- */
-export function joinLobby(): Lobby {
-  const room = joinRoom({ appId: APP_ID, identity: tabIdentity }, LOBBY_ROOM);
-  const adAction = room.makeAction<RoomAd>("ad");
-  const seen = new Map<string, SeenAd>();
-  const [ads, setAds] = createSignal<RoomAd[]>([]);
-  const [people, setPeople] = createSignal(0);
-  let mine: RoomAd | null = null;
-
-  const refresh = (): void => {
-    setAds(liveAds(seen.values(), Date.now()));
-  };
-
-  adAction.onMessage((raw, ctx) => {
-    const ad = parseAd(raw);
-    if (ad === null) return;
-    if (ad.open) {
-      seen.set(ad.code, { ad, from: ctx.userId, seenAt: Date.now() });
-    } else {
-      seen.delete(ad.code);
-    }
-    refresh();
-  });
-  const users = new Set<string>();
-  room.onUserJoin(
-    ({ userId, peerId }) => {
-      users.add(userId);
-      setPeople(users.size);
-      if (mine?.open === true) quiet(adAction.send(mine, { target: peerId }));
-    },
-    { replay: true },
-  );
-  room.onUserLeave(({ userId }) => {
-    users.delete(userId);
-    setPeople(users.size);
-    for (const [code, s] of seen) {
-      if (s.from === userId) seen.delete(code);
-    }
-    refresh();
-  });
-
-  const prune = setInterval(refresh, 1000);
-  const repeat = setInterval(() => {
-    if (mine?.open === true) quiet(adAction.send(mine));
-  }, AD_INTERVAL_MS);
-  // a closed tab says goodbye instead of waiting for peers to time out
-  const onHide = (): void => leave();
-  window.addEventListener("pagehide", onHide);
-  const leave = (): void => {
-    window.removeEventListener("pagehide", onHide);
-    clearInterval(prune);
-    clearInterval(repeat);
-    if (mine?.open === true) quiet(adAction.send({ ...mine, open: false }));
-    quiet(room.leave());
-  };
-
-  return {
-    ads,
-    people,
-    advertise: (ad) => {
-      if (JSON.stringify(ad) === JSON.stringify(mine)) return;
-      if (ad === null && mine?.open === true) {
-        quiet(adAction.send({ ...mine, open: false }));
-      }
-      mine = ad;
-      if (ad !== null) quiet(adAction.send(ad));
-    },
-    leave,
-  };
-}
-
 export type Progress = Pick<
   Player,
   "raceId" | "typed" | "wpm" | "acc" | "finishMs"
 >;
+
+export type JoinState = {
+  // signaling relays this tab is connected to
+  relays: number;
+  // browsers in this room we have a WebRTC connection to
+  peers: number;
+  // someone answered but the WebRTC connection could not be made
+  connectFailed: boolean;
+  full: boolean;
+  elapsedMs: number;
+};
 
 export type RaceRoom = {
   selfId: Accessor<string>;
@@ -204,7 +155,8 @@ export type RaceRoom = {
   present: Accessor<Set<string>>;
   // host clock minus local clock; null until measured
   offset: Accessor<number | null>;
-  error: Accessor<string | null>;
+  // how far joining got, until the room state arrives
+  join: Accessor<JoinState>;
   setReady: (ready: boolean) => void;
   setConfig: (config: RoomConfig) => void;
   start: () => Promise<void>;
@@ -218,9 +170,17 @@ export function joinRaceRoom(
   name: string,
   create: RoomConfig | null,
 ): RaceRoom {
+  // the room code is the whole room identity: the list, links and codes all
+  // lead here
   const room = joinRoom(
-    { appId: APP_ID, identity: tabIdentity, maxUsers: MAX_RACERS },
-    `race-v2-${code}`,
+    {
+      appId: APP_ID,
+      identity: tabIdentity,
+      maxUsers: MAX_RACERS,
+      relayConfig: { urls: RELAYS },
+      turnConfig: turnServers(),
+    },
+    `race-v3-${code}`,
   );
   const snapAction = room.makeAction<Snapshot>("snap");
   const playerAction = room.makeAction<Player>("player");
@@ -234,9 +194,31 @@ export function joinRaceRoom(
   const [selfId, setSelfId] = createSignal("");
   const [snap, setSnap] = createSignal<Snapshot | null>(null);
   const [players, setPlayers] = createSignal<Record<string, Player>>({});
-  const [online, setOnline] = createSignal(new Set<string>());
+  // users with a WebRTC connection to this tab, self included
+  const [rtcOnline, setRtcOnline] = createSignal(new Set<string>());
+  // users heard through the relays lately, by last message time
+  const relaySeen = new Map<string, number>();
+  const [relayOnline, setRelayOnline] = createSignal(new Set<string>());
+  const online = (): Set<string> => {
+    const extra = [...relayOnline()].filter((id) => !rtcOnline().has(id));
+    return extra.length === 0
+      ? rtcOnline()
+      : new Set([...rtcOnline(), ...extra]);
+  };
+  // someone is reachable only through the relays: send progress there too
+  const relayNeeded = (): boolean =>
+    [...relayOnline()].some((id) => !rtcOnline().has(id));
   const [offsets, setOffsets] = createSignal<Record<string, number>>({});
-  const [error, setError] = createSignal<string | null>(null);
+  const joinedAt = Date.now();
+  const [join, setJoin] = createSignal<JoinState>({
+    relays: 0,
+    peers: 0,
+    connectFailed: false,
+    full: false,
+    elapsedMs: 0,
+  });
+  let connectFailed = false;
+  let full = false;
   // who the host can reach, from its last roster
   const [viaHost, setViaHost] = createSignal(new Set<string>());
   let lastRoster = "";
@@ -254,12 +236,13 @@ export function joinRaceRoom(
     seq: Date.now(),
   };
   let sendTimer: ReturnType<typeof setTimeout> | undefined;
+  let relayTimer: ReturnType<typeof setTimeout> | undefined;
   let lastPlayerSent = 0;
+  let lastRelayPlayer = 0;
   let lastSnapSent = 0;
   let hostMissingSince: number | null = null;
   let syncing = false;
   let lastSync = { host: "", at: 0 };
-  const joinedAt = Date.now();
 
   const setMe = (patch: Partial<Player>, urgent = false): void => {
     me = { ...me, ...patch, seq: Math.max(me.seq + 1, Date.now()) };
@@ -272,16 +255,32 @@ export function joinRaceRoom(
       lastPlayerSent = Date.now();
       quiet(playerAction.send(me));
     }, wait);
+    if (urgent || relayNeeded()) {
+      clearTimeout(relayTimer);
+      const gap = urgent ? 0 : RELAY_PLAYER_GAP_MS;
+      relayTimer = setTimeout(
+        relayPlayer,
+        Math.max(0, lastRelayPlayer + gap - Date.now()),
+      );
+    }
+  };
+
+  const relayPlayer = (): void => {
+    const self = selfId();
+    if (self === "") return;
+    lastRelayPlayer = Date.now();
+    relay.send(self, "player", me);
   };
 
   const publish = (next: Snapshot): void => {
     setSnap(next);
     lastSnapSent = Date.now();
     quiet(snapAction.send(next));
+    if (selfId() !== "") relay.send(selfId(), "snap", next);
   };
 
   const setOnlineUser = (userId: string, here: boolean): void => {
-    setOnline((prev) => {
+    setRtcOnline((prev) => {
       const next = new Set(prev);
       if (here) next.add(userId);
       else next.delete(userId);
@@ -289,16 +288,72 @@ export function joinRaceRoom(
     });
   };
 
-  snapAction.onMessage((raw) => {
+  const onSnap = (raw: unknown): void => {
     const s = parseSnapshot(raw);
     if (s !== null && isNewer(snap(), s)) setSnap(s);
-  });
-  playerAction.onMessage((raw, ctx) => {
+  };
+  const onPlayer = (raw: unknown, userId: string): void => {
     const p = parsePlayer(raw);
     if (p !== null) {
-      setPlayers((all) => mergePlayers(all, { [ctx.userId]: p }, selfId()));
+      setPlayers((all) => mergePlayers(all, { [userId]: p }, selfId()));
     }
-  });
+  };
+  snapAction.onMessage(onSnap);
+  playerAction.onMessage((raw, ctx) => onPlayer(raw, ctx.userId));
+
+  // clock requests sent through the relays, by their t0
+  const relayClock = new Map<number, (hostNow: number) => void>();
+  const onRelay = (m: RelayMsg): void => {
+    if (m.a === "bye") {
+      relaySeen.delete(m.from);
+      pruneRelay();
+      return;
+    }
+    const isNew = !relaySeen.has(m.from);
+    relaySeen.set(m.from, Date.now());
+    if (isNew) {
+      pruneRelay();
+      // a newcomer heard only through the relays gets the room at once
+      const s = snap();
+      if (s !== null && s.host === selfId()) relay.send(selfId(), "snap", s);
+      relayPlayer();
+    }
+    if (m.a === "snap") {
+      onSnap(m.d);
+    } else if (m.a === "player") {
+      onPlayer(m.d, m.from);
+    } else if (m.a === "clock" && typeof m.d === "number") {
+      relay.send(selfId(), "clockr", { t0: m.d, hostNow: Date.now() }, m.from);
+    } else if (m.a === "clockr" && typeof m.d === "object" && m.d !== null) {
+      const { t0, hostNow } = m.d as { t0?: unknown; hostNow?: unknown };
+      if (typeof t0 === "number" && typeof hostNow === "number") {
+        relayClock.get(t0)?.(hostNow);
+        relayClock.delete(t0);
+      }
+    }
+  };
+  const relay = openRelayRoom(code, selfId, onRelay);
+  const pruneRelay = (): void => {
+    const now = Date.now();
+    for (const [id, at] of relaySeen) {
+      if (now - at > RELAY_TIMEOUT_MS) relaySeen.delete(id);
+    }
+    const prev = relayOnline();
+    if (
+      prev.size !== relaySeen.size ||
+      [...prev].some((id) => !relaySeen.has(id))
+    ) {
+      setRelayOnline(new Set(relaySeen.keys()));
+    }
+  };
+  const relayClockRequest = async (host: string, t0: number): Promise<number> =>
+    new Promise((resolve, reject) => {
+      relayClock.set(t0, resolve);
+      relay.send(selfId(), "clock", t0, host);
+      setTimeout(() => {
+        if (relayClock.delete(t0)) reject(new Error("timeout"));
+      }, 3000);
+    });
   rosterAction.onMessage((raw, ctx) => {
     if (ctx.userId !== snap()?.host) return;
     const roster = parseRoster(raw);
@@ -320,27 +375,30 @@ export function joinRaceRoom(
   );
   room.onUserLeave(({ userId }) => setOnlineUser(userId, false));
   room.onError((e) => {
-    if (snap() !== null) return;
-    if (e.code === "room-full") setError("This room is full.");
-    if (e.code === "relay-failed") {
-      setError(
-        "Could not reach the matchmaking relays. Check your connection.",
-      );
+    console.warn(`[race] room ${code}: ${e.code}: ${e.message}`);
+    if (e.code === "room-full") full = true;
+    if (
+      e.code === "peer-connect-failed" ||
+      e.code === "handshake-failed" ||
+      e.code === "decrypt-failed"
+    ) {
+      connectFailed = true;
     }
   });
 
   const syncClock = async (host: string): Promise<void> => {
+    // straight to the host when connected, else through the relays
     const peerId = room.getUsers()[host]?.peerIds[0];
-    if (peerId === undefined) return;
+    if (peerId === undefined && !relaySeen.has(host)) return;
     syncing = true;
     const samples: ClockSample[] = [];
     for (let i = 0; i < CLOCK_SAMPLES; i++) {
       const t0 = Date.now();
       try {
-        const hostNow = await clockAction.request(t0, {
-          target: peerId,
-          timeoutMs: 2000,
-        });
+        const hostNow =
+          peerId !== undefined
+            ? await clockAction.request(t0, { target: peerId, timeoutMs: 2000 })
+            : await relayClockRequest(host, t0);
         samples.push({ t0, hostNow, t1: Date.now() });
       } catch {
         // lost sample; the others still count
@@ -357,14 +415,30 @@ export function joinRaceRoom(
   const tick = (): void => {
     const self = selfId();
     if (self === "") return;
+    pruneRelay();
+    // relay heartbeat, so relay-only players keep seeing this tab
+    if (Date.now() - lastRelayPlayer > PLAYER_HEARTBEAT_MS) relayPlayer();
     const s = snap();
     if (s === null) {
-      if (Date.now() - joinedAt > JOIN_TIMEOUT_MS && error() === null) {
-        setError("Nobody is in this room. It may have closed.");
-      }
+      // still joining: report each stage instead of guessing the room is gone
+      const peers = online().size - 1;
+      if (peers > 0) connectFailed = false;
+      const relays = Math.max(
+        relay.open(),
+        Object.entries(getRelaySockets()).filter(
+          ([url, ws]) =>
+            RELAYS.some((r) => url.startsWith(r)) && ws.readyState === 1,
+        ).length,
+      );
+      setJoin({
+        relays,
+        peers,
+        connectFailed,
+        full,
+        elapsedMs: Date.now() - joinedAt,
+      });
       return;
     }
-    if (error() !== null) setError(null);
 
     if (s.host !== self && !online().has(s.host)) {
       hostMissingSince ??= Date.now();
@@ -413,7 +487,11 @@ export function joinRaceRoom(
     window.removeEventListener("pagehide", leave);
     clearInterval(timer);
     clearTimeout(sendTimer);
+    clearTimeout(relayTimer);
     quiet(room.leave());
+    if (selfId() !== "") relay.send(selfId(), "bye", null);
+    // give the bye a moment to leave
+    setTimeout(relay.close, 500);
   };
   // a closed tab leaves at once, so a new host takes over without a timeout
   window.addEventListener("pagehide", leave);
@@ -457,7 +535,7 @@ export function joinRaceRoom(
       if (s.host === selfId()) return 0;
       return offsets()[s.host] ?? null;
     },
-    error,
+    join,
     setReady: (ready) => {
       const s = snap();
       if (s?.stage !== "waiting") return;

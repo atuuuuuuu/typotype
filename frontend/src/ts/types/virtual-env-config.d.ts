@@ -5,6 +5,8 @@ export type EnvConfig = {
   recaptchaSiteKey: string;
   quickLoginEmail: string | undefined;
   quickLoginPassword: string | undefined;
+  // JSON array of RTCIceServer for races (TURN), "" for none
+  turnServers: string;
 };
 
 declare module "virtual:env-config" {

@@ -312,6 +312,9 @@ importers:
       '@monkeytype/util':
         specifier: workspace:*
         version: link:../packages/util
+      '@noble/secp256k1':
+        specifier: 3.3.0
+        version: 3.3.0
       '@sentry/browser':
         specifier: 10.44.0
         version: 10.44.0

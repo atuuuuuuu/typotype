@@ -33,6 +33,7 @@
     "@monkeytype/funbox": "workspace:*",
     "@monkeytype/schemas": "workspace:*",
     "@monkeytype/util": "workspace:*",
+    "@noble/secp256k1": "3.3.0",
     "@sentry/browser": "10.44.0",
     "@sentry/vite-plugin": "5.2.0",
     "@solid-primitives/refs": "1.1.3",

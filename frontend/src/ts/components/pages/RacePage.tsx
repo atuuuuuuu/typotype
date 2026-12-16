@@ -10,7 +10,8 @@ import {
   untrack,
 } from "solid-js";
 
-import { joinLobby, joinRaceRoom, Lobby } from "../../race/connection";
+import { hasTurn, joinRaceRoom, JoinState } from "../../race/connection";
+import { Directory, openDirectory, RELAYS } from "../../race/directory";
 import {
   LANGUAGES,
   LENGTHS,
@@ -69,9 +70,10 @@ export function RacePage(): JSXElement {
   const [language, setLanguage] = createSignal("english");
   const [isPublic, setIsPublic] = createSignal(true);
 
-  // the lobby lives as long as the page: browsing reads ads, hosting sends one
-  const lobby = joinLobby();
-  onCleanup(() => lobby.leave());
+  // the directory lives as long as the page: browsing reads ads, hosting
+  // sends one
+  const directory = openDirectory();
+  onCleanup(() => directory.close());
 
   const cleanName = (): string =>
     name().trim().slice(0, 20) || `typist${Math.floor(Math.random() * 1000)}`;
@@ -111,7 +113,8 @@ export function RacePage(): JSXElement {
         <p class="text-sub">
           Race other people on the same quote. Public rooms show up below for
           anyone on this page; private rooms need the link. Connections go
-          straight between browsers, so nothing is stored anywhere.
+          straight between browsers, or through public relays when a network
+          blocks that, so nothing is stored anywhere.
         </p>
       </section>
       <Show
@@ -128,7 +131,7 @@ export function RacePage(): JSXElement {
                 onInput={(e) => setName(e.currentTarget.value)}
               />
             </label>
-            <RoomBrowser lobby={lobby} onJoin={(code) => enter(code)} />
+            <RoomBrowser directory={directory} onJoin={(code) => enter(code)} />
             <section class="grid gap-4">
               <H3 fa={{ icon: "fa-plus" }} text="new room" />
               <div class="flex flex-wrap items-center gap-2">
@@ -180,7 +183,7 @@ export function RacePage(): JSXElement {
             code={code}
             name={untrack(cleanName)}
             create={untrack(created)}
-            lobby={lobby}
+            directory={directory}
             onLeave={leave}
           />
         )}
@@ -212,19 +215,26 @@ function LanguageSelect(props: {
 }
 
 function RoomBrowser(props: {
-  lobby: Lobby;
+  directory: Directory;
   onJoin: (code: string) => void;
 }): JSXElement {
+  const opened = Date.now();
+  const [now, setNow] = createSignal(Date.now());
+  const timer = setInterval(() => setNow(Date.now()), 1000);
+  onCleanup(() => clearInterval(timer));
+  const status = (): string => {
+    const n = props.directory.relays();
+    if (n > 0) return `live · connected to ${n} of ${RELAYS.length} relays`;
+    return now() - opened > 10_000
+      ? "can't reach the room directory relays; check your connection"
+      : "connecting to the room directory…";
+  };
   return (
     <section class="grid gap-2">
       <H3 fa={{ icon: "fa-door-open" }} text="open rooms" />
-      <p class="text-sm text-sub">
-        {props.lobby.people() === 0
-          ? "looking for other racers…"
-          : `${props.lobby.people()} other ${props.lobby.people() === 1 ? "person" : "people"} on this page`}
-      </p>
+      <p class="text-sm text-sub">{status()}</p>
       <Show
-        when={props.lobby.ads().length > 0}
+        when={props.directory.ads().length > 0}
         fallback={
           <p class="text-sub">
             No open rooms right now. Create a public one and it shows up here
@@ -233,10 +243,10 @@ function RoomBrowser(props: {
         }
       >
         <div class="grid gap-1">
-          <For each={props.lobby.ads()}>
+          <For each={props.directory.ads()}>
             {(ad) => (
               <div class="grid grid-cols-[1fr_auto] items-center gap-4 rounded p-2 hover:bg-sub-alt sm:grid-cols-[1fr_10em_5em_9em_auto]">
-                <div class="truncate">{ad.name}</div>
+                <div class="truncate">{ad.host === "" ? ad.name : ad.host}</div>
                 <div class="hidden text-sub sm:block">
                   {ad.language} · {ad.length}
                 </div>
@@ -258,13 +268,35 @@ function RoomBrowser(props: {
   );
 }
 
+function joinMessage(j: JoinState, listed: boolean, code: string): string {
+  const secs = Math.floor(j.elapsedMs / 1000);
+  if (j.full) return "This room is full.";
+  if (j.relays === 0) {
+    return j.elapsedMs < 10_000
+      ? `Connecting to room ${code}…`
+      : `Can't reach the signaling relays (${secs}s). Check your connection or a firewall that blocks WebSockets. Still trying…`;
+  }
+  if (j.peers === 0) {
+    if (j.connectFailed) {
+      return hasTurn
+        ? `Found the room, but could not connect even through the TURN relay (${secs}s). Still trying…`
+        : `Found the room, but your browser and the host's could not connect directly (${secs}s). Trying through the public relays…`;
+    }
+    if (j.elapsedMs < 15_000) return `Looking for room ${code}…`;
+    return listed
+      ? `Room ${code} is listed, but its host has not answered yet (${secs}s). Still trying…`
+      : `Nobody has answered in room ${code} yet (${secs}s). Check the code. Still trying…`;
+  }
+  return `Connected to ${j.peers} ${j.peers === 1 ? "person" : "people"}, getting the room…`;
+}
+
 type Typed = { raceId: string; text: string; keys: number; errors: number };
 
 function RaceRoomView(props: {
   code: string;
   name: string;
   create: RoomConfig | null;
-  lobby: Lobby;
+  directory: Directory;
   onLeave: () => void;
 }): JSXElement {
   // the view is keyed by room code, so one connection per mount
@@ -278,7 +310,7 @@ function RaceRoomView(props: {
   const timer = setInterval(() => setNow(Date.now()), 50);
   onCleanup(() => {
     clearInterval(timer);
-    props.lobby.advertise(null);
+    props.directory.publish(null);
     room.leave();
   });
 
@@ -290,7 +322,7 @@ function RaceRoomView(props: {
   // public rooms advertise themselves while this tab is the host
   createEffect(() => {
     const s = room.snap();
-    props.lobby.advertise(
+    props.directory.publish(
       s !== null && isHost()
         ? roomAd(code, s, room.players(), room.present())
         : null,
@@ -366,6 +398,20 @@ function RaceRoomView(props: {
     const p = mine();
     return r !== null && p?.raceId === r.raceId && p.finishMs !== null;
   };
+
+  // like the typing test: typing anywhere goes to the race input, so a click
+  // elsewhere never costs keystrokes; clicks alone never move focus back
+  let raceInput: HTMLInputElement | undefined;
+  const refocus = (e: KeyboardEvent): void => {
+    if (raceInput === undefined || document.activeElement === raceInput) return;
+    if (phase() !== "racing" || finished() || !inRace()) return;
+    if (e.key.length !== 1 || e.metaKey || e.ctrlKey || e.altKey) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest("input, textarea, select, [contenteditable]")) return;
+    raceInput.focus();
+  };
+  document.addEventListener("keydown", refocus);
+  onCleanup(() => document.removeEventListener("keydown", refocus));
 
   let counted = "";
   const onType = (value: string): void => {
@@ -448,7 +494,11 @@ function RaceRoomView(props: {
       fallback={
         <section class="grid gap-4">
           <p class="text-sub">
-            {room.error() ?? `Connecting to room ${code}…`}
+            {joinMessage(
+              room.join(),
+              props.directory.find(code) !== undefined,
+              code,
+            )}
           </p>
           <div>
             <Button text="back to rooms" onClick={props.onLeave} />
@@ -684,7 +734,8 @@ function RaceRoomView(props: {
                     value={typed().text}
                     autocomplete="off"
                     ref={(el) => {
-                      // focus the moment typing opens
+                      raceInput = el;
+                      // focus the moment typing opens, once per race
                       createEffect(() => {
                         if (phase() === "racing" && !finished()) el.focus();
                       });
