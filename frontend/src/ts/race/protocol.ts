@@ -39,12 +39,85 @@ export const LANGUAGES = [
   "ukrainian",
 ] as const;
 
+export const MODES = ["quote", "words"] as const;
+export type RaceMode = (typeof MODES)[number];
+// words per length in words mode
+export const WORD_COUNT: Record<QuoteLength, number> = {
+  short: 15,
+  medium: 35,
+  long: 70,
+};
+
 export type RoomConfig = {
   name: string;
   language: string;
   length: QuoteLength;
   isPublic: boolean;
+  mode: RaceMode;
+  // words mode: add capitals and marks; quote mode: false strips them
+  punctuation: boolean;
+  // words mode only: mix in numbers
+  numbers: boolean;
 };
+
+/** Settings a new room starts with: a quote as written. */
+export const DEFAULT_RACE_SETTINGS = {
+  mode: "quote",
+  punctuation: true,
+  numbers: false,
+} as const satisfies Partial<RoomConfig>;
+
+/** A quote without punctuation or capitals: lowercase words and spaces only. */
+export function plainText(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** A words-mode passage: random words from the list, with optional marks and numbers. */
+export function wordsPassage(
+  list: readonly string[],
+  count: number,
+  opts: { punctuation: boolean; numbers: boolean },
+  rand: () => number = Math.random,
+): string {
+  const pick = <T>(xs: readonly T[]): T =>
+    xs[Math.floor(rand() * xs.length)] as T;
+  const words: string[] = [];
+  let prevBase = "";
+  for (let i = 0; i < count; i++) {
+    let w: string;
+    if (opts.numbers && rand() < 0.15) {
+      w = String(Math.floor(rand() * 10 ** (1 + Math.floor(rand() * 4))));
+    } else {
+      w = pick(list).toLowerCase();
+      // keep a word from sitting right after itself; a few tries, never forever
+      for (let t = 0; t < 5 && w === prevBase; t++) {
+        w = pick(list).toLowerCase();
+      }
+    }
+    prevBase = w;
+    if (opts.punctuation) {
+      const prev = words[i - 1];
+      if (prev === undefined || /[.?!]$/.test(prev)) {
+        w = w.charAt(0).toUpperCase() + w.slice(1);
+      }
+      if (i === count - 1) {
+        w += ".";
+      } else {
+        const r = rand();
+        if (r < 0.1) w += ",";
+        else if (r < 0.17) w += ".";
+        else if (r < 0.2) w += "?";
+        else if (r < 0.22) w += "!";
+      }
+    }
+    words.push(w);
+  }
+  return words.join(" ");
+}
 
 export type Race = {
   raceId: string;
@@ -97,6 +170,7 @@ export type RoomAd = {
   max: number;
   language: string;
   length: QuoteLength;
+  mode: RaceMode;
 };
 
 export type ClockSample = { t0: number; hostNow: number; t1: number };
@@ -291,6 +365,7 @@ export function roomAd(
     max: MAX_RACERS,
     language: snap.config.language,
     length: snap.config.length,
+    mode: snap.config.mode,
   };
 }
 
@@ -326,11 +401,17 @@ export function parseConfig(v: unknown): RoomConfig | null {
   if (!isLength(v["length"]) || typeof v["isPublic"] !== "boolean") {
     return null;
   }
+  // rooms from before race settings existed carry none of them
+  const d = DEFAULT_RACE_SETTINGS;
   return {
     name: v["name"],
     language: v["language"],
     length: v["length"],
     isPublic: v["isPublic"],
+    mode: v["mode"] === "words" ? "words" : d.mode,
+    punctuation:
+      typeof v["punctuation"] === "boolean" ? v["punctuation"] : d.punctuation,
+    numbers: typeof v["numbers"] === "boolean" ? v["numbers"] : d.numbers,
   };
 }
 
@@ -444,5 +525,17 @@ export function parseAd(v: unknown): RoomAd | null {
   if (!isStr(host, 20)) return null;
   if (!isNum(players) || !isNum(ready) || !isNum(max)) return null;
   if (!isStr(language, 40) || !isLength(length)) return null;
-  return { code, open, name, host, players, ready, max, language, length };
+  const mode = v["mode"] === "words" ? "words" : "quote";
+  return {
+    code,
+    open,
+    name,
+    host,
+    players,
+    ready,
+    max,
+    language,
+    length,
+    mode,
+  };
 }

@@ -13,10 +13,12 @@ import {
 import { hasTurn, joinRaceRoom, JoinState } from "../../race/connection";
 import { Directory, openDirectory, RELAYS } from "../../race/directory";
 import {
+  DEFAULT_RACE_SETTINGS,
   LANGUAGES,
   LENGTHS,
   MAX_RACERS,
   MIN_RACERS,
+  MODES,
   phaseAt,
   QuoteLength,
   Race,
@@ -69,6 +71,9 @@ export function RacePage(): JSXElement {
   const [length, setLength] = createSignal<QuoteLength>("medium");
   const [language, setLanguage] = createSignal("english");
   const [isPublic, setIsPublic] = createSignal(true);
+  const [settings, setSettings] = createSignal<RaceSettings>({
+    ...DEFAULT_RACE_SETTINGS,
+  });
 
   // the directory lives as long as the page: browsing reads ads, hosting
   // sends one
@@ -97,6 +102,7 @@ export function RacePage(): JSXElement {
       language: language(),
       length: length(),
       isPublic: isPublic(),
+      ...settings(),
     });
   };
 
@@ -135,6 +141,7 @@ export function RacePage(): JSXElement {
             <section class="grid gap-4">
               <H3 fa={{ icon: "fa-plus" }} text="new room" />
               <div class="flex flex-wrap items-center gap-2">
+                <SettingsButtons value={settings()} onChange={setSettings} />
                 <For each={LENGTHS}>
                   {(l) => (
                     <Button
@@ -189,6 +196,63 @@ export function RacePage(): JSXElement {
         )}
       </Show>
     </div>
+  );
+}
+
+type RaceSettings = Pick<RoomConfig, "mode" | "punctuation" | "numbers">;
+
+/** e.g. "words · punctuation · english · medium" or "quote · plain · english · short". */
+function describeConfig(c: RoomConfig): string {
+  const extras =
+    c.mode === "words"
+      ? [c.punctuation && "punctuation", c.numbers && "numbers"]
+      : [!c.punctuation && "plain"];
+  return [c.mode, ...extras.filter(Boolean), c.language, c.length].join(" · ");
+}
+
+function SettingsButtons(props: {
+  value: RaceSettings;
+  onChange: (next: RaceSettings) => void;
+}): JSXElement {
+  const set = (patch: Partial<RaceSettings>): void =>
+    props.onChange({
+      mode: props.value.mode,
+      punctuation: props.value.punctuation,
+      numbers: props.value.numbers,
+      ...patch,
+    });
+  return (
+    <>
+      <For each={MODES}>
+        {(m) => (
+          <Button
+            text={m}
+            fa={{ icon: m === "quote" ? "fa-quote-left" : "fa-font" }}
+            active={props.value.mode === m}
+            // quotes come punctuated, words come plain, as in the typing test
+            onClick={() => {
+              if (m !== props.value.mode) {
+                set({ mode: m, punctuation: m === "quote" });
+              }
+            }}
+          />
+        )}
+      </For>
+      <Button
+        text="punctuation"
+        fa={{ icon: "fa-at" }}
+        active={props.value.punctuation}
+        onClick={() => set({ punctuation: !props.value.punctuation })}
+      />
+      <Show when={props.value.mode === "words"}>
+        <Button
+          text="numbers"
+          fa={{ icon: "fa-hashtag" }}
+          active={props.value.numbers}
+          onClick={() => set({ numbers: !props.value.numbers })}
+        />
+      </Show>
+    </>
   );
 }
 
@@ -248,6 +312,7 @@ function RoomBrowser(props: {
               <div class="grid grid-cols-[1fr_auto] items-center gap-4 rounded p-2 hover:bg-sub-alt sm:grid-cols-[1fr_10em_5em_9em_auto]">
                 <div class="truncate">{ad.host === "" ? ad.name : ad.host}</div>
                 <div class="hidden text-sub sm:block">
+                  {ad.mode === "words" ? "words · " : ""}
                   {ad.language} · {ad.length}
                 </div>
                 <div class="hidden text-sub sm:block">
@@ -515,7 +580,7 @@ function RaceRoomView(props: {
             </div>
             <span class="text-sub">
               {snap().config.isPublic ? "public" : "private"} ·{" "}
-              {snap().config.language} · {snap().config.length}
+              {describeConfig(snap().config)}
             </span>
             <Button
               text="copy link"
@@ -538,6 +603,12 @@ function RaceRoomView(props: {
                   />
                 }
               >
+                <SettingsButtons
+                  value={snap().config}
+                  onChange={(next) =>
+                    room.setConfig({ ...snap().config, ...next })
+                  }
+                />
                 <For each={LENGTHS}>
                   {(l) => (
                     <Button

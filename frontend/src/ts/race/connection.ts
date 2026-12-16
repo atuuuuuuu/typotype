@@ -37,12 +37,15 @@ import {
   parsePlayer,
   parseRoster,
   parseSnapshot,
+  plainText,
   raceOver,
   readyRacers,
   rematch,
   RoomConfig,
   Snapshot,
   takeOver,
+  WORD_COUNT,
+  wordsPassage,
 } from "./protocol";
 import { makeRoomCode, Player } from "./race-utils";
 import { openRelayRoom, RelayMsg } from "./relay-room";
@@ -109,7 +112,28 @@ export async function pickPassage(
   const language = (LANGUAGES as readonly string[]).includes(config.language)
     ? config.language
     : "english";
+  if (config.mode === "words") {
+    try {
+      const res = await fetch(`/languages/${language}.json`);
+      const data = (await res.json()) as { words: string[] };
+      // single words only, so a passage has the word count it promises
+      const list = data.words.filter((w) => w !== "" && !w.includes(" "));
+      if (list.length > 0) {
+        return {
+          text: wordsPassage(list, WORD_COUNT[config.length], config),
+          source: `${language} words`,
+        };
+      }
+    } catch {
+      // fall through to a quote
+    }
+  }
   const [min, max] = LENGTH_RANGE[config.length];
+  const fit = (q: {
+    text: string;
+    source: string;
+  }): { text: string; source: string } =>
+    config.punctuation ? q : { text: plainText(q.text), source: q.source };
   try {
     const res = await fetch(`/quotes/${language}.json`);
     const data = (await res.json()) as {
@@ -118,14 +142,14 @@ export async function pickPassage(
     const pool = data.quotes.filter((q) => q.length >= min && q.length <= max);
     const from = pool.length > 0 ? pool : data.quotes;
     const q = from[Math.floor(Math.random() * from.length)];
-    if (q !== undefined) return { text: q.text, source: q.source };
+    if (q !== undefined) return fit({ text: q.text, source: q.source });
   } catch {
     // fall through to the built-in text
   }
-  return {
+  return fit({
     text: "The quick brown fox jumps over the lazy dog while the monkey types every word as fast as it can.",
     source: "TypoType",
-  };
+  });
 }
 
 export type Progress = Pick<

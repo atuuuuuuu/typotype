@@ -14,6 +14,7 @@ const ad = (p: Partial<RoomAd> = {}): RoomAd => ({
   max: 8,
   language: "english",
   length: "medium",
+  mode: "quote",
   ...p,
 });
 

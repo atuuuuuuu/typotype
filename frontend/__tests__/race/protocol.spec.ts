@@ -50,6 +50,9 @@ const waiting = (p: Partial<Snapshot> = {}): Snapshot => ({
     language: "english",
     length: "medium",
     isPublic: true,
+    mode: "quote",
+    punctuation: true,
+    numbers: false,
   },
   stage: "waiting",
   race: null,
@@ -253,6 +256,7 @@ describe("room discovery", () => {
     max: MAX_RACERS,
     language: "english",
     length: "medium",
+    mode: "quote",
     ...p,
   });
 
@@ -345,6 +349,7 @@ describe("validation of peer messages", () => {
         max: 8,
         language: "english",
         length: "short",
+        mode: "quote",
       }),
     ).not.toBeNull();
   });
